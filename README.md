@@ -76,6 +76,29 @@ deja sin asignación en lugar de escoger una guía potencialmente incorrecta.
 Tras actualizar el plugin y el mapa de EPGImport instalado, hay que regenerar
 los bouquets IPTV para aplicar las referencias nuevas.
 
+## TDT Channels (La Quay)
+
+La opción «TDT Channels (La Quay)» está desactivada por defecto. Al activarla,
+IPToSAT descarga en segundo plano la lista oficial de TDTChannels y crea un
+bouquet independiente de la suscripción. Se revisa al arrancar y, mientras
+Enigma2 esté funcionando, cada 24 horas. Si falla la descarga se conserva la
+versión anterior y se vuelve a intentar. Al desactivarla se retiran únicamente
+el bouquet y los archivos de EPG creados por IPToSAT. Los eventos ya importados
+permanecen en la caché hasta que caduquen: no se borra la guía de otros canales.
+
+Para obtener programación, instale EPGImport y seleccione la fuente
+«TDT Channels (La Quay) - IPToSAT» en su pantalla de fuentes. Ejecute una
+importación o prográmela desde EPGImport; IPToSAT no modifica su selección ni
+inicia una importación adicional. Sin EPGImport el bouquet sigue disponible.
+La guía procede del XMLTV oficial de TDTChannels. IPToSAT prepara diariamente
+una copia local con identificadores propios para evitar cruces con los mapas
+personalizados de EPGImport; solo se asigna a entradas con `tvg-id` coincidente.
+Si falla la descarga de la guía, se conserva la copia anterior cuando existe y
+se vuelve a intentar. No todos los canales tienen programación disponible.
+Algunas emisiones pueden estar geobloqueadas o dejar de funcionar por cambios
+del emisor. Se conservan las alternativas y las cabeceras indicadas por la
+lista oficial para los reproductores compatibles.
+
 ## Actualización automática y apagado
 
 Si el receptor despierta por el temporizador de IPToSAT y está configurado

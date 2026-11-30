@@ -259,6 +259,12 @@ Synchronize and view satellite channels through IPTV. Setup 2.1 by norhap = Sync
 256 = Restore the excluded categories from the backup?
 257 = No valid backup exists for this subscription.
 258 = Excluded categories restored. Update the bouquets to apply them.
+259 = TDT Channels (La Quay)
+260 = Download a separate bouquet from the official TDTChannels list. Select its source in EPGImport for programme information.
+261 = TDT Channels (La Quay) is ready. Select its IPToSAT source in EPGImport and configure an import schedule to receive EPG.
+262 = TDT Channels (La Quay) is ready. Install EPGImport to receive programme information.
+263 = TDT Channels update failed. The previous bouquet has been kept when possible:
+264 = The official EPG could not be updated. The previous guide is kept if available.
 240 = The channel lists could not be updated. The previous catalogue has been kept.
 
 [es]
@@ -521,4 +527,10 @@ Synchronize and view satellite channels through IPTV. Setup 2.1 by norhap = Sinc
 256 = ¿Restaurar las categorías excluidas desde la copia?
 257 = No existe una copia válida para esta suscripción.
 258 = Categorías excluidas restauradas. Actualice los bouquets para aplicarlas.
+259 = TDT Channels (La Quay)
+260 = Descarga un bouquet independiente de la lista oficial TDTChannels. Seleccione su fuente en EPGImport para recibir la programación.
+261 = TDT Channels (La Quay) está listo. Seleccione su fuente IPToSAT en EPGImport y configure una programación para recibir la EPG.
+262 = TDT Channels (La Quay) está listo. Instale EPGImport para recibir la programación.
+263 = Error al actualizar TDT Channels. Se ha conservado el bouquet anterior cuando ha sido posible:
+264 = No se ha podido actualizar la EPG oficial. Se conserva la guía anterior si está disponible.
 240 = No se han podido actualizar las listas. Se ha conservado el catálogo anterior.

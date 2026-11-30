@@ -42,6 +42,7 @@ from Screens.MessageBox import MessageBox
 from Screens.ChoiceBox import ChoiceBox
 from Screens.Standby import TryQuitMainloop
 from .epgchannels import updateEPGChannelIds
+from . import tdtchannels
 from .vodposters import MARKED_CATEGORIES, POSTER_INDEX, image_url, marked_categories, read_json, save_json, service_key
 from .categories import SELECTION_FILE, category_map, category_matchers, current_provider, entries, excluded_bouquets, fetch_catalog, match_category, read_selections, remove_excluded_entries, save_provider
 import NavigationInstance
@@ -53,6 +54,7 @@ clearCacheEPG = False
 timerupdatecategories = None
 bouquet_update = None
 manual_m3u_job = None
+tdtchannels_timer = None
 
 # HTTPS twisted client
 try:
@@ -161,6 +163,7 @@ config.plugins.IPToSAT.enable = ConfigYesNo(default=True) if fileContains(PLAYLI
 config.plugins.IPToSAT.mainmenu = ConfigYesNo(default=False)
 config.plugins.IPToSAT.showuserdata = ConfigYesNo(default=True)
 config.plugins.IPToSAT.usercategories = ConfigYesNo(default=False)
+config.plugins.IPToSAT.tdtchannels = ConfigYesNo(default=False)
 config.plugins.IPToSAT.deletecategories = ConfigYesNo(default=False)
 config.plugins.IPToSAT.autotimerbouquets = ConfigYesNo(default=True)
 config.plugins.IPToSAT.player = ConfigSelection(default="exteplayer3", choices=playersList())
@@ -932,6 +935,7 @@ class IPToSATSetup(Screen, ConfigListScreen):
 			self.currentservice = False
 		self.timerupdatebouquets = tuple(config.plugins.IPToSAT.timebouquets.value)
 		self.typecategories = config.plugins.IPToSAT.typecategories.value
+		self.tdtchannels_enabled = config.plugins.IPToSAT.tdtchannels.value
 		self.onLayoutFinish.append(self.layoutFinished)
 		for partition in harddiskmanager.getMountedPartitions():
 			self.path = normpath(partition.mountpoint)
@@ -1041,6 +1045,8 @@ class IPToSATSetup(Screen, ConfigListScreen):
 		"""
 		if self.storage:
 			self.list.append(getConfigListEntry(language.get(lang, "88"), config.plugins.IPToSAT.installchannelslist))
+		self.list.append(getConfigListEntry(language.get(lang, "259"),
+			config.plugins.IPToSAT.tdtchannels, language.get(lang, "260")))
 		self.list.append(getConfigListEntry(language.get(lang, "17"),
 			config.plugins.IPToSAT.player, language.get(lang, "38")))
 		self.list.append(getConfigListEntry(language.get(lang, "98"),
@@ -1166,7 +1172,10 @@ class IPToSATSetup(Screen, ConfigListScreen):
 		self.saveiptosatconf()
 		if timerupdatecategories is not None:
 			timerupdatecategories.refreshScheduler(delay=False)
+		tdt_changed = self.tdtchannels_enabled != config.plugins.IPToSAT.tdtchannels.value
 		ConfigListScreen.keySave(self)
+		if tdt_changed and tdtchannels_timer is not None:
+			tdtchannels_timer.setEnabled(config.plugins.IPToSAT.tdtchannels.value)
 
 	def joinZeroTier(self):
 		if config.plugins.IPToSAT.showuserdata.value:
@@ -4916,11 +4925,130 @@ def startMainMenu(menuid, **kwargs):
 	return [("IPToSAT", iptosatSetup, "iptosat_menu", 1)]
 
 
+class TDTChannelsUpdate:
+	def __init__(self):
+		self.enabled = config.plugins.IPToSAT.tdtchannels.value
+		self.pending = None
+		self.downloading = False
+		self.notify = False
+		self.retry_epg = False
+		self.timer = eTimer()
+		self.timer.callback.append(self.run)
+		self.timer.startLongTimer(15)
+
+	def setEnabled(self, enabled):
+		self.enabled = enabled
+		self.notify = enabled
+		if not enabled:
+			self.pending = None
+			self.retry_epg = False
+		self.timer.startLongTimer(0)
+
+	def epgState(self):
+		if not isPluginInstalled("EPGImport"):
+			return False, False
+		from Plugins.Extensions.EPGImport import plugin as epg_plugin
+		importer = getattr(epg_plugin, "epgimport", None)
+		if importer is None or not hasattr(importer, "isImportRunning"):
+			raise RuntimeError("Cannot check EPGImport activity")
+		return True, importer.isImportRunning()
+
+	def invalidateChannels(self):
+		if isPluginInstalled("EPGImport"):
+			from Plugins.Extensions.EPGImport import EPGConfig
+			EPGConfig.channelCache.pop(join(FOLDER_EPGIMPORT, tdtchannels.CHANNELS), None)
+			EPGConfig.channelCache.pop(tdtchannels.CHANNELS, None)
+
+	def run(self):
+		if self.downloading:
+			return
+		try:
+			if (not self.enabled and not any(exists(path) for path in (
+					join(ENIGMA2_PATH, tdtchannels.BOUQUET),
+					join(FOLDER_EPGIMPORT, tdtchannels.CHANNELS),
+					join(FOLDER_EPGIMPORT, tdtchannels.SOURCES),
+					join(FOLDER_EPGIMPORT, tdtchannels.EPG_DATA)))
+					and not fileContains(BOUQUETS_TV, tdtchannels.BOUQUET)):
+				return
+			epg_available, epg_busy = self.epgState()
+			if categoriesUpdateInProgress() or epg_busy:
+				self.timer.startLongTimer(30)
+				return
+			if not self.enabled:
+				if tdtchannels.uninstall(ENIGMA2_PATH, FOLDER_EPGIMPORT):
+					self.invalidateChannels()
+					eDVBDB.getInstance().reloadBouquets()
+				return
+			if self.pending is not None:
+				entries, epg_data, epg_error = self.pending
+				epg_ready = tdtchannels.install(entries, ENIGMA2_PATH, FOLDER_EPGIMPORT, epg_available, epg_data)
+				self.pending = None
+				self.invalidateChannels()
+				eDVBDB.getInstance().reloadBouquets()
+				log("TDTChannels bouquet updated")
+				if self.notify:
+					if not epg_available or epg_ready:
+						AddPopup(language.get(lang, "261" if epg_available else "262"), MessageBox.TYPE_INFO, timeout=15)
+						self.notify = False
+				self.retry_epg = bool(epg_error or (epg_available and not epg_ready))
+				if self.retry_epg:
+					self.failed(language.get(lang, "264") + " " + (epg_error or ""))
+				else:
+					self.timer.startLongTimer(86400)
+				return
+			bouquet = join(ENIGMA2_PATH, tdtchannels.BOUQUET)
+			source = join(FOLDER_EPGIMPORT, tdtchannels.SOURCES)
+			channels = join(FOLDER_EPGIMPORT, tdtchannels.CHANNELS)
+			epg_data = join(FOLDER_EPGIMPORT, tdtchannels.EPG_DATA)
+			if (not self.notify and not self.retry_epg and exists(bouquet) and time() - getmtime(bouquet) < 86400
+					and (not epg_available or (exists(source) and exists(channels) and exists(epg_data)
+						and time() - getmtime(epg_data) < 86400))):
+				remaining = 86400 - (time() - getmtime(bouquet))
+				if epg_available:
+					remaining = min(remaining, 86400 - (time() - getmtime(epg_data)))
+				self.timer.startLongTimer(max(60, min(86400, int(remaining))))
+				return
+			self.downloading = True
+			deferToThread(self.download, epg_available).addCallbacks(self.downloaded, self.downloadFailed)
+		except (OSError, ValueError, ImportError, RuntimeError) as error:
+			self.failed(str(error))
+
+	def download(self, epg_available):
+		entries = tdtchannels.parse_playlist(tdtchannels.download_playlist())
+		if epg_available:
+			try:
+				return entries, tdtchannels.download_epg(), None
+			except (OSError, ValueError, EOFError, tdtchannels.ElementTree.ParseError) as error:
+				return entries, None, str(error)
+		return entries, None, None
+
+	def downloaded(self, result):
+		self.downloading = False
+		if self.enabled:
+			self.pending = result
+		self.timer.startLongTimer(0)
+
+	def downloadFailed(self, failure):
+		self.downloading = False
+		if self.enabled:
+			self.failed(failure.getErrorMessage())
+		else:
+			self.timer.startLongTimer(0)
+		return None
+
+	def failed(self, error):
+		log("TDTChannels update failed: " + error)
+		AddPopup(language.get(lang, "263") + "\n" + error, MessageBox.TYPE_ERROR, timeout=15)
+		self.timer.startLongTimer(900)
+
+
 def autostart(reason, session=None, **kwargs):
-	global timerupdatecategories
+	global timerupdatecategories, tdtchannels_timer
 	if reason == 0:
 		if timerupdatecategories is None:
 			timerupdatecategories = TimerUpdateCategories(session)
+		if tdtchannels_timer is None:
+			tdtchannels_timer = TDTChannelsUpdate()
 		if config.plugins.IPToSAT.enable.value:
 			killActivePlayer()
 			if fileExists('/usr/bin/{}'.format(config.plugins.IPToSAT.player.value)):
