@@ -42,7 +42,7 @@ from Screens.MessageBox import MessageBox
 from Screens.ChoiceBox import ChoiceBox
 from Screens.Standby import TryQuitMainloop
 from .epgchannels import updateEPGChannelIds
-from . import tdtchannels
+from . import atresmedia, tdtchannels
 from .vodposters import MARKED_CATEGORIES, POSTER_INDEX, image_url, marked_categories, read_json, save_json, service_key
 from .categories import SELECTION_FILE, category_map, category_matchers, current_provider, entries, excluded_bouquets, fetch_catalog, match_category, read_selections, remove_excluded_entries, save_provider
 import NavigationInstance
@@ -55,6 +55,7 @@ timerupdatecategories = None
 bouquet_update = None
 manual_m3u_job = None
 tdtchannels_timer = None
+atresmedia_timer = None
 
 # HTTPS twisted client
 try:
@@ -164,6 +165,7 @@ config.plugins.IPToSAT.mainmenu = ConfigYesNo(default=False)
 config.plugins.IPToSAT.showuserdata = ConfigYesNo(default=True)
 config.plugins.IPToSAT.usercategories = ConfigYesNo(default=False)
 config.plugins.IPToSAT.tdtchannels = ConfigYesNo(default=False)
+config.plugins.IPToSAT.atresmedia = ConfigYesNo(default=False)
 config.plugins.IPToSAT.deletecategories = ConfigYesNo(default=False)
 config.plugins.IPToSAT.autotimerbouquets = ConfigYesNo(default=True)
 config.plugins.IPToSAT.player = ConfigSelection(default="exteplayer3", choices=playersList())
@@ -936,6 +938,7 @@ class IPToSATSetup(Screen, ConfigListScreen):
 		self.timerupdatebouquets = tuple(config.plugins.IPToSAT.timebouquets.value)
 		self.typecategories = config.plugins.IPToSAT.typecategories.value
 		self.tdtchannels_enabled = config.plugins.IPToSAT.tdtchannels.value
+		self.atresmedia_enabled = config.plugins.IPToSAT.atresmedia.value
 		self.onLayoutFinish.append(self.layoutFinished)
 		for partition in harddiskmanager.getMountedPartitions():
 			self.path = normpath(partition.mountpoint)
@@ -1047,6 +1050,8 @@ class IPToSATSetup(Screen, ConfigListScreen):
 			self.list.append(getConfigListEntry(language.get(lang, "88"), config.plugins.IPToSAT.installchannelslist))
 		self.list.append(getConfigListEntry(language.get(lang, "259"),
 			config.plugins.IPToSAT.tdtchannels, language.get(lang, "260")))
+		self.list.append(getConfigListEntry(language.get(lang, "265"),
+			config.plugins.IPToSAT.atresmedia, language.get(lang, "266")))
 		self.list.append(getConfigListEntry(language.get(lang, "17"),
 			config.plugins.IPToSAT.player, language.get(lang, "38")))
 		self.list.append(getConfigListEntry(language.get(lang, "98"),
@@ -1173,9 +1178,12 @@ class IPToSATSetup(Screen, ConfigListScreen):
 		if timerupdatecategories is not None:
 			timerupdatecategories.refreshScheduler(delay=False)
 		tdt_changed = self.tdtchannels_enabled != config.plugins.IPToSAT.tdtchannels.value
+		atres_changed = self.atresmedia_enabled != config.plugins.IPToSAT.atresmedia.value
 		ConfigListScreen.keySave(self)
 		if tdt_changed and tdtchannels_timer is not None:
 			tdtchannels_timer.setEnabled(config.plugins.IPToSAT.tdtchannels.value)
+		if atres_changed and atresmedia_timer is not None:
+			atresmedia_timer.setEnabled(config.plugins.IPToSAT.atresmedia.value)
 
 	def joinZeroTier(self):
 		if config.plugins.IPToSAT.showuserdata.value:
@@ -5042,13 +5050,100 @@ class TDTChannelsUpdate:
 		self.timer.startLongTimer(900)
 
 
+class AtresmediaUpdate:
+	def __init__(self):
+		self.enabled = config.plugins.IPToSAT.atresmedia.value
+		self.pending = None
+		self.downloading = False
+		self.notify = False
+		self.timer = eTimer()
+		self.timer.callback.append(self.run)
+		self.timer.startLongTimer(15)
+
+	def setEnabled(self, enabled):
+		self.enabled = enabled
+		self.notify = enabled
+		if not enabled:
+			self.pending = None
+		self.timer.startLongTimer(0)
+
+	def prepareEPG(self):
+		if not isPluginInstalled("EPGImport"):
+			return True
+		from Plugins.Extensions.EPGImport import plugin as epg_plugin, EPGConfig
+		importer = getattr(epg_plugin, "epgimport", None)
+		if importer is None or not hasattr(importer, "isImportRunning"):
+			raise RuntimeError("Cannot check EPGImport activity")
+		if importer.isImportRunning():
+			return False
+		if atresmedia.ensure_epg(FOLDER_EPGIMPORT):
+			EPGConfig.channelCache.pop(join(FOLDER_EPGIMPORT, "iptosat.channels.xml"), None)
+			EPGConfig.channelCache.pop("iptosat.channels.xml", None)
+			log("Atresmedia EPGShare source and channel map prepared")
+		return True
+
+	def run(self):
+		if self.downloading:
+			return
+		try:
+			if categoriesUpdateInProgress():
+				self.timer.startLongTimer(30)
+				return
+			if not self.enabled:
+				if atresmedia.uninstall(ENIGMA2_PATH):
+					eDVBDB.getInstance().reloadBouquets()
+					log("Atresmedia bouquet removed")
+				return
+			if not self.prepareEPG():
+				self.timer.startLongTimer(30)
+				return
+			if self.pending is not None:
+				entries = self.pending
+				self.pending = None
+				expires = atresmedia.install(entries, ENIGMA2_PATH)
+				eDVBDB.getInstance().reloadBouquets()
+				log("Atresmedia official bouquet updated")
+				if self.notify:
+					AddPopup(language.get(lang, "267"), MessageBox.TYPE_INFO, timeout=15)
+					self.notify = False
+				self.timer.startLongTimer(max(1, min(atresmedia.REFRESH_INTERVAL,
+					int(expires - time() - atresmedia.EXPIRY_MARGIN))))
+				return
+			self.downloading = True
+			deferToThread(atresmedia.download_channels).addCallbacks(self.downloaded, self.downloadFailed)
+		except (OSError, ValueError, ImportError, RuntimeError) as error:
+			self.downloading = False
+			self.failed(str(error))
+
+	def downloaded(self, result):
+		self.downloading = False
+		if self.enabled:
+			self.pending = result
+		self.timer.startLongTimer(0)
+
+	def downloadFailed(self, failure):
+		self.downloading = False
+		if self.enabled:
+			self.failed(failure.getErrorMessage())
+		else:
+			self.timer.startLongTimer(0)
+		return None
+
+	def failed(self, error):
+		log("Atresmedia update failed: " + error)
+		AddPopup(language.get(lang, "268") + "\n" + error, MessageBox.TYPE_ERROR, timeout=15)
+		self.timer.startLongTimer(900)
+
+
 def autostart(reason, session=None, **kwargs):
-	global timerupdatecategories, tdtchannels_timer
+	global timerupdatecategories, tdtchannels_timer, atresmedia_timer
 	if reason == 0:
 		if timerupdatecategories is None:
 			timerupdatecategories = TimerUpdateCategories(session)
 		if tdtchannels_timer is None:
 			tdtchannels_timer = TDTChannelsUpdate()
+		if atresmedia_timer is None:
+			atresmedia_timer = AtresmediaUpdate()
 		if config.plugins.IPToSAT.enable.value:
 			killActivePlayer()
 			if fileExists('/usr/bin/{}'.format(config.plugins.IPToSAT.player.value)):

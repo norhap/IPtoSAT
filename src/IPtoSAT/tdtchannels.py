@@ -3,10 +3,10 @@ import hashlib
 from io import BytesIO
 import os
 import re
-import tempfile
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
+from .bouquetfiles import write_transaction, encode_reference, check_owned as check_managed, index_data as bouquet_index_data
 
 
 PLAYLIST_URL = "https://www.tdtchannels.com/lists/tv.m3u8"
@@ -74,10 +74,6 @@ def download_epg():
 	if not programmes:
 		raise ValueError("TDTChannels XMLTV has no programmes")
 	return output.getvalue()
-
-
-def encode_reference(value):
-	return value.replace("%", "%25").replace(":", "%3a")
 
 
 def parse_playlist(text):
@@ -181,23 +177,8 @@ def occupied_keys(enigma_dir, epg_dir):
 	return result
 
 
-def atomic_write(path, data):
-	directory = os.path.dirname(path)
-	fd, temporary = tempfile.mkstemp(prefix=".iptosat-tdt-", dir=directory)
-	try:
-		with os.fdopen(fd, "wb") as stream:
-			stream.write(data)
-		os.replace(temporary, path)
-	finally:
-		if os.path.exists(temporary):
-			os.unlink(temporary)
-
-
 def check_owned(path):
-	if os.path.exists(path):
-		with open(path, "rb") as stream:
-			if MARKER.encode("ascii") not in stream.read(1024):
-				raise ValueError("Refusing to overwrite an unmanaged file: " + path)
+	check_managed(path, MARKER)
 
 
 def check_epg_owned(path):
@@ -208,50 +189,7 @@ def check_epg_owned(path):
 
 
 def index_data(path, enabled):
-	if os.path.exists(path):
-		with open(path, "r", encoding="utf-8") as stream:
-			lines = stream.readlines()
-	else:
-		lines = ["#NAME Bouquets (TV)\n"]
-	lines = [line for line in lines if line.strip() != BOUQUET_ENTRY.strip()]
-	if enabled:
-		if lines and not lines[-1].endswith("\n"):
-			lines[-1] += "\n"
-		lines.append(BOUQUET_ENTRY)
-	return "".join(lines).encode("utf-8")
-
-
-def write_transaction(changes):
-	previous = {}
-	for path, data in changes:
-		if os.path.exists(path):
-			with open(path, "rb") as stream:
-				previous[path] = stream.read()
-		else:
-			previous[path] = None
-	written = []
-	try:
-		for path, data in changes:
-			if data is None:
-				if os.path.exists(path):
-					os.unlink(path)
-			else:
-				atomic_write(path, data)
-			written.append(path)
-	except OSError as error:
-		rollback_errors = []
-		for path in reversed(written):
-			try:
-				if previous[path] is None:
-					if os.path.exists(path):
-						os.unlink(path)
-				else:
-					atomic_write(path, previous[path])
-			except OSError as rollback_error:
-				rollback_errors.append("%s: %s" % (path, rollback_error))
-		if rollback_errors:
-			raise OSError("%s; rollback failed: %s" % (error, "; ".join(rollback_errors))) from error
-		raise
+	return bouquet_index_data(path, BOUQUET_ENTRY, enabled)
 
 
 def install(entries, enigma_dir, epg_dir, epg_available, epg_data=None):

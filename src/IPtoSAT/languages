@@ -265,6 +265,10 @@ Synchronize and view satellite channels through IPTV. Setup 2.1 by norhap = Sync
 262 = TDT Channels (La Quay) is ready. Install EPGImport to receive programme information.
 263 = TDT Channels update failed. The previous bouquet has been kept when possible:
 264 = The official EPG could not be updated. The previous guide is kept if available.
+265 = Atresmedia - official live channels
+266 = Create a separate bouquet with six official Atresplayer live channels, without an IPTV subscription. Prepare the EPGShare source automatically if EPGImport is installed; select it and schedule imports there. Refresh temporary links without retuning.
+267 = The independent Atresmedia bouquet is ready. Temporary links will be refreshed automatically.
+268 = Atresmedia update failed. The previous bouquet is kept if available:
 240 = The channel lists could not be updated. The previous catalogue has been kept.
 
 [es]
@@ -533,4 +537,8 @@ Synchronize and view satellite channels through IPTV. Setup 2.1 by norhap = Sinc
 262 = TDT Channels (La Quay) está listo. Instale EPGImport para recibir la programación.
 263 = Error al actualizar TDT Channels. Se ha conservado el bouquet anterior cuando ha sido posible:
 264 = No se ha podido actualizar la EPG oficial. Se conserva la guía anterior si está disponible.
+265 = Atresmedia - directos oficiales
+266 = Crea un bouquet independiente con seis directos oficiales de Atresplayer, sin suscripción IPTV. Prepara la fuente EPGShare si EPGImport está instalado; selecciónala y programa allí las importaciones. Renueva los enlaces sin resintonizar.
+267 = El bouquet independiente de Atresmedia está listo. Los enlaces temporales se renovarán automáticamente.
+268 = Error al actualizar Atresmedia. Se conserva el bouquet anterior si está disponible:
 240 = No se han podido actualizar las listas. Se ha conservado el catálogo anterior.

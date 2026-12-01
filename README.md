@@ -99,6 +99,55 @@ Algunas emisiones pueden estar geobloqueadas o dejar de funcionar por cambios
 del emisor. Se conservan las alternativas y las cabeceras indicadas por la
 lista oficial para los reproductores compatibles.
 
+## Atresmedia: directos oficiales
+
+La opción «Atresmedia - directos oficiales» está desactivada por defecto y
+funciona sin suscripción IPTV. Al activarla y guardar los ajustes se crea
+`userbouquet.iptosat_atresmedia.tv`, con Antena 3, laSexta, Neox, Nova, Mega y
+Atreseries. Es independiente de TDTChannels, de su guía y de los bouquets de
+la suscripción.
+
+La programación utiliza la fuente EPGShare ES1 ya existente de IPToSAT en
+EPGImport. El archivo `iptosat.channels.xml` contiene un bloque identificado
+como «Atresmedia / Atresplayer - directos oficiales», con las seis referencias
+estables y sin enlaces temporales. Se conservan las referencias anteriores
+para los otros bouquets. Al activar Atresmedia, IPToSAT prepara
+automáticamente el mapa y la fuente si EPGImport está instalado, sin
+credenciales, bouquets de pago, archivos de Rytec ni requisitos de idioma.
+Si el mapa ya existe, solo añade las referencias Atresmedia que falten,
+conservando las demás entradas, los identificadores personalizados y la fuente
+existente. Espera si hay una importación en curso y repone los archivos
+ausentes también en las siguientes renovaciones. Seleccione «IPToSAT EPG →
+epgshare01-Spain» en EPGImport y ejecute o programe una importación.
+No se cambia su selección ni su programación de EPGImport.
+La renovación de los enlaces no requiere modificar el mapa EPG ni volver
+a importar por ese motivo.
+No se añade otra fuente ni se modifica la guía de TDTChannels.
+
+Los enlaces se obtienen de la API oficial de Atresplayer, con comprobación
+HTTPS y del formato HLS. Se revisan al arrancar Enigma2 y se renuevan en
+segundo plano como máximo cada hora, o antes si su caducidad lo exige, con
+un margen de diez minutos. El reloj del receptor debe estar bien ajustado.
+Las referencias de identificación de los canales no cambian al renovar las
+direcciones. No se inicia un proxy, no se modifica Enigma2 ni se programa un
+despertar desde deep standby.
+
+La renovación no detiene ni vuelve a sintonizar el servicio actual. Sin
+embargo, una reproducción ya abierta conserva su enlace: si caduca durante
+una sesión muy larga puede ser necesario volver a seleccionar el canal.
+Los temporizadores o favoritos que hayan copiado una dirección antigua no
+se actualizan; no se garantiza la grabación programada con esos enlaces.
+
+Si falla cualquiera de los seis canales se conserva el bouquet anterior y
+se muestra el error, registrado también en `/tmp/IPToSAT.log`; se reintenta
+a los quince minutos. Conservarlo no prolonga la validez de sus enlaces.
+No se eluden registros, restricciones geográficas ni protecciones del emisor.
+Si cambia el formato oficial del enlace firmado, se informa del error en
+lugar de adivinar su caducidad.
+Al desactivar la opción se retira únicamente el bouquet administrado por
+esta función y su entrada en la lista de favoritos. El mapa y la fuente
+EPGShare se conservan porque son compartidos con otros bouquets de IPToSAT.
+
 ## Actualización automática y apagado
 
 Si el receptor despierta por el temporizador de IPToSAT y está configurado

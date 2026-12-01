@@ -140,6 +140,15 @@
 <channel id="Viajes.y.Sabores.es">4097:0:1:7000:176:FFFE:C00000:0:0:0:http%3a//</channel>
 <channel id="Vivir.con.gatos.es">4097:0:1:7000:177:FFFE:C00000:0:0:0:http%3a//</channel>
 <channel id="Vivir.con.perros.es">4097:0:1:7000:178:FFFE:C00000:0:0:0:http%3a//</channel>
+
+<!-- Atresmedia / Atresplayer - directos oficiales | EPGShare ES1 -->
+<!-- userbouquet.iptosat_atresmedia.tv: referencias estables, sin enlaces temporales -->
+<channel id="Antena.3.es">4097:0:1:1224:48FB:D4CC:FABD88A0:0:0:0:http%3a//</channel>
+<channel id="laSexta.es">4097:0:1:9241:B517:C80A:43DF0C6E:0:0:0:http%3a//</channel>
+<channel id="Neox.es">4097:0:1:8FB9:2DE0:EA2E:79307CC2:0:0:0:http%3a//</channel>
+<channel id="Nova.es">4097:0:1:C696:3FB3:F1C7:93A57ABB:0:0:0:http%3a//</channel>
+<channel id="Mega.es">4097:0:1:D8BD:42DA:E1D:A1E731AC:0:0:0:http%3a//</channel>
+<channel id="Atreseries.es">4097:0:1:8620:9F88:83B5:E4E97905:0:0:0:http%3a//</channel>
 </channels>
 <!-- CANALES CODIFICADOS PARA USAR SU EPG -> FRECUENCIA 12363 V 27500 3/4 -->
 <!-- channel id="AXN.es">4097:0:1:7000:45:005:C00000:0:0:0:http%3a//</channel--> <!-- AXN for now only available via satellite -->
