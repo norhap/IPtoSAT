@@ -23,7 +23,6 @@ from RecordTimer import RecordTimerEntry
 from ServiceReference import ServiceReference
 from timer import TimerEntry
 from Tools.Directories import SCOPE_CONFIG, SCOPE_PLUGINS, fileContains, fileExists, isPluginInstalled, resolveFilename
-from Tools.Notifications import AddPopup
 from Tools.StbHardware import getFPWasTimerWakeup
 from Plugins.Plugin import PluginDescriptor
 from Components.config import config, getConfigListEntry, ConfigClock, ConfigSelection, ConfigYesNo, ConfigText, ConfigSubsection, ConfigEnableDisable, ConfigSubDict
@@ -41,6 +40,7 @@ from Screens.ChannelSelection import ChannelSelectionBase
 from Screens.MessageBox import MessageBox
 from Screens.ChoiceBox import ChoiceBox
 from Screens.Standby import TryQuitMainloop
+from Screens.Toast import Toast
 from .epgchannels import updateEPGChannelIds
 from . import atresmedia, tdtchannels
 from .vodposters import MARKED_CATEGORIES, POSTER_INDEX, image_url, marked_categories, read_json, save_json, service_key
@@ -2127,7 +2127,7 @@ class IPToSAT(Screen):
 			print("[IPToSAT] player did not exit; IPTV start cancelled")
 			self.pendingPlayback = None
 			self.session.nav.stopService()
-			AddPopup(_("IPToSAT: The player did not stop. Unable to start the stream."), type=MessageBox.TYPE_ERROR, timeout=10)
+			Toast.instance.showToast(language.get(lang, "269"), Toast.TYPE_ERROR, 10)
 		else:
 			self.pendingPlayback = None
 
@@ -2239,14 +2239,14 @@ class IPToSAT(Screen):
 		self.__stopPlayer()
 		self.Timer.stop()
 		if not isPluginInstalled("FastChannelChange"):
-			AddPopup(language.get(lang, "214"), MessageBox.TYPE_INFO, timeout=0)
+			Toast.instance.showToast(language.get(lang, "214"), Toast.TYPE_INFO, 20)
 		else:
-			AddPopup(language.get(lang, "218"), MessageBox.TYPE_INFO, timeout=0)
+			Toast.instance.showToast(language.get(lang, "218"), Toast.TYPE_INFO, 20)
 
 	def __InfoallowsMultipleRecordingsFBC(self):
 		self.__stopPlayer()
 		self.Timer.stop()
-		AddPopup(language.get(lang, "215"), MessageBox.TYPE_INFO, timeout=0)
+		Toast.instance.showToast(language.get(lang, "215"), Toast.TYPE_INFO, 20)
 
 	def __resetDataBase(self):
 		if exists(resolveFilename(SCOPE_CONFIG, "lamedb")) and not exists(resolveFilename(SCOPE_PLUGINS, "Extensions/IPToSAT/lamedb")):
@@ -2274,7 +2274,7 @@ class IPToSAT(Screen):
 				if not inTimeshift:
 					self.session.openWithCallback(restartDisableFCC, MessageBox, language.get(lang, "219"), type=MessageBox.TYPE_YESNO, simple=True)
 		else:
-			AddPopup(language.get(lang, "120"), type=MessageBox.TYPE_INFO, timeout=0)
+			Toast.instance.showToast(language.get(lang, "120"), Toast.TYPE_INFO, 15)
 
 	def __evEnd(self):
 		self.ip_sat = False
@@ -5007,7 +5007,7 @@ class TDTChannelsUpdate:
 				log("TDTChannels bouquet updated")
 				if self.notify:
 					if not epg_available or epg_ready:
-						AddPopup(language.get(lang, "261" if epg_available else "262"), MessageBox.TYPE_INFO, timeout=15)
+						Toast.instance.showToast(language.get(lang, "261" if epg_available else "262"), Toast.TYPE_INFO, 15)
 						self.notify = False
 				self.retry_epg = bool(epg_error or (epg_available and not epg_ready))
 				if self.retry_epg:
@@ -5074,7 +5074,7 @@ class TDTChannelsUpdate:
 
 	def failed(self, error):
 		log("TDTChannels update failed: " + error)
-		AddPopup(language.get(lang, "263") + "\n" + error, MessageBox.TYPE_ERROR, timeout=15)
+		Toast.instance.showToast(language.get(lang, "263") + "\n" + error, Toast.TYPE_ERROR, 15)
 		self.timer.startLongTimer(900)
 
 
@@ -5132,7 +5132,7 @@ class AtresmediaUpdate:
 				eDVBDB.getInstance().reloadBouquets()
 				log("Atresmedia official bouquet updated")
 				if self.notify:
-					AddPopup(language.get(lang, "267"), MessageBox.TYPE_INFO, timeout=15)
+					Toast.instance.showToast(language.get(lang, "267"), Toast.TYPE_INFO, 15)
 					self.notify = False
 				self.timer.startLongTimer(max(1, min(atresmedia.REFRESH_INTERVAL,
 					int(expires - time() - atresmedia.EXPIRY_MARGIN))))
@@ -5159,7 +5159,7 @@ class AtresmediaUpdate:
 
 	def failed(self, error):
 		log("Atresmedia update failed: " + error)
-		AddPopup(language.get(lang, "268") + "\n" + error, MessageBox.TYPE_ERROR, timeout=15)
+		Toast.instance.showToast(language.get(lang, "268") + "\n" + error, Toast.TYPE_ERROR, 15)
 		self.timer.startLongTimer(900)
 
 
