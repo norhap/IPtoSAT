@@ -4938,6 +4938,8 @@ class TDTChannelsUpdate:
 		self.enabled = config.plugins.IPToSAT.tdtchannels.value
 		self.pending = None
 		self.downloading = False
+		self.scanning = False
+		self.occupied = None
 		self.notify = False
 		self.retry_epg = False
 		self.timer = eTimer()
@@ -4949,6 +4951,7 @@ class TDTChannelsUpdate:
 		self.notify = enabled
 		if not enabled:
 			self.pending = None
+			self.occupied = None
 			self.retry_epg = False
 		self.timer.startLongTimer(0)
 
@@ -4968,7 +4971,7 @@ class TDTChannelsUpdate:
 			EPGConfig.channelCache.pop(tdtchannels.CHANNELS, None)
 
 	def run(self):
-		if self.downloading:
+		if self.downloading or self.scanning:
 			return
 		try:
 			if (not self.enabled and not any(exists(path) for path in (
@@ -4980,6 +4983,7 @@ class TDTChannelsUpdate:
 				return
 			epg_available, epg_busy = self.epgState()
 			if categoriesUpdateInProgress() or epg_busy:
+				self.occupied = None
 				self.timer.startLongTimer(30)
 				return
 			if not self.enabled:
@@ -4988,9 +4992,16 @@ class TDTChannelsUpdate:
 					eDVBDB.getInstance().reloadBouquets()
 				return
 			if self.pending is not None:
+				if self.occupied is None:
+					self.scanning = True
+					deferToThread(tdtchannels.occupied_keys, ENIGMA2_PATH, FOLDER_EPGIMPORT).addCallbacks(
+						self.referencesScanned, self.referencesFailed)
+					return
 				entries, epg_data, epg_error = self.pending
-				epg_ready = tdtchannels.install(entries, ENIGMA2_PATH, FOLDER_EPGIMPORT, epg_available, epg_data)
+				epg_ready = tdtchannels.install(entries, ENIGMA2_PATH, FOLDER_EPGIMPORT, epg_available, epg_data,
+					occupied=self.occupied)
 				self.pending = None
+				self.occupied = None
 				self.invalidateChannels()
 				eDVBDB.getInstance().reloadBouquets()
 				log("TDTChannels bouquet updated")
@@ -5019,7 +5030,24 @@ class TDTChannelsUpdate:
 			self.downloading = True
 			deferToThread(self.download, epg_available).addCallbacks(self.downloaded, self.downloadFailed)
 		except (OSError, ValueError, ImportError, RuntimeError) as error:
+			self.scanning = False
+			self.occupied = None
 			self.failed(str(error))
+
+	def referencesScanned(self, result):
+		self.scanning = False
+		if self.enabled and self.pending is not None:
+			self.occupied = result
+		self.timer.startLongTimer(0)
+
+	def referencesFailed(self, failure):
+		self.scanning = False
+		self.occupied = None
+		if self.enabled:
+			self.failed(failure.getErrorMessage())
+		else:
+			self.timer.startLongTimer(0)
+		return None
 
 	def download(self, epg_available):
 		entries = tdtchannels.parse_playlist(tdtchannels.download_playlist())

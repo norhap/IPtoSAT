@@ -85,6 +85,8 @@ Enigma2 esté funcionando, cada 24 horas. Si falla la descarga se conserva la
 versión anterior y se vuelve a intentar. Al desactivarla se retiran únicamente
 el bouquet y los archivos de EPG creados por IPToSAT. Los eventos ya importados
 permanecen en la caché hasta que caduquen: no se borra la guía de otros canales.
+La comprobación de referencias ocupadas también se ejecuta en segundo plano
+para no bloquear la interfaz al recorrer listas y mapas EPG grandes.
 
 Para obtener programación, instale EPGImport y seleccione la fuente
 «TDT Channels (La Quay) - IPToSAT» en su pantalla de fuentes. Ejecute una

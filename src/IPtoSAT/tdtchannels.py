@@ -192,7 +192,7 @@ def index_data(path, enabled):
 	return bouquet_index_data(path, BOUQUET_ENTRY, enabled)
 
 
-def install(entries, enigma_dir, epg_dir, epg_available, epg_data=None):
+def install(entries, enigma_dir, epg_dir, epg_available, epg_data=None, occupied=None):
 	bouquet_path = os.path.join(enigma_dir, BOUQUET)
 	channel_path = os.path.join(epg_dir, CHANNELS)
 	source_path = os.path.join(epg_dir, SOURCES)
@@ -200,7 +200,9 @@ def install(entries, enigma_dir, epg_dir, epg_available, epg_data=None):
 	for path in (bouquet_path, channel_path, source_path):
 		check_owned(path)
 	check_epg_owned(epg_path)
-	bouquet, channels, source = build_files(entries, epg_dir, occupied_keys(enigma_dir, epg_dir))
+	if occupied is None:
+		occupied = occupied_keys(enigma_dir, epg_dir)
+	bouquet, channels, source = build_files(entries, epg_dir, occupied)
 	changes = []
 	epg_ready = epg_available and (epg_data is not None or os.path.exists(epg_path))
 	if epg_ready:
