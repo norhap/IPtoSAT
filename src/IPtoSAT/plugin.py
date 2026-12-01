@@ -778,6 +778,8 @@ def buildBouquetsFromM3U(input_file):
 	if selection is not None:
 		remove_excluded_entries(BOUQUETS_TV, favorite_name, excluded_bouquets(selection, "all"))
 	return True
+
+
 def allowsMultipleRecordings():
 	if not exists(SUSCRIPTION_USER_DATA):
 		return False
