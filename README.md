@@ -7,8 +7,11 @@ Al abrir una categoría de la suscripción, se buscan primero nombres equivalent
 ignorando mayúsculas, acentos y sufijos de calidad. Si el canal del receptor no
 tiene número, también se muestran sus variantes numeradas para elegir entre
 ellas. La asignación sigue siendo manual: compruebe el canal antes de pulsar OK.
-Si no hay coincidencias se muestra la categoría completa; la tecla 2 permite
-abrirla completa directamente.
+Si no hay una coincidencia normalizada en la categoría, se consulta en segundo
+plano la lista de canales en directo de todas las categorías. Esta consulta
+depende del proveedor. Si falla, se avisa y se conserva la búsqueda anterior en
+la categoría seleccionada; si no hay coincidencias se muestra su lista completa.
+La tecla 2 sigue abriendo la categoría completa sin buscar.
 
 ## Selección de categorías
 

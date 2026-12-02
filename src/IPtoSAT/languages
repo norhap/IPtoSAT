@@ -271,6 +271,9 @@ Synchronize and view satellite channels through IPTV. Setup 2.1 by norhap = Sync
 267 = The independent Atresmedia bouquet is ready.\nTemporary links will be refreshed automatically.
 268 = Atresmedia update failed. The previous bouquet is kept if available:
 269 = The player did not stop. Unable to start the stream.
+270 = Searching all live categories...
+271 = Results from all live categories. Check the channel before assigning it.
+272 = Could not search all live categories. The selected category will be searched instead.
 
 [es]
 Synchronize and view satellite channels through IPTV. Setup 2.1 by norhap = Sincronizar y visionar canales satélites a través de IPTV. Setup 2.1 por norhap
@@ -544,3 +547,6 @@ Synchronize and view satellite channels through IPTV. Setup 2.1 by norhap = Sinc
 267 = El bouquet independiente de Atresmedia está listo.\nLos enlaces temporales se renovarán automáticamente.
 268 = Error al actualizar Atresmedia. Se conserva el bouquet anterior si está disponible:
 269 = El reproductor no se detuvo. No fue posible iniciar el stream.
+270 = Buscando en todas las categorías de directo...
+271 = Resultados de todas las categorías de directo. Compruebe el canal antes de asignarlo.
+272 = No se han podido consultar todas las categorías de directo. Se buscará en la categoría seleccionada.

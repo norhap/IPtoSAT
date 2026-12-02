@@ -472,6 +472,13 @@ def findSubscriptionChannels(channel_name, channels):
 	return exact + numbered
 
 
+def searchAllSubscriptionChannels(data, channel_name):
+	channels = loads(data)
+	if not isinstance(channels, list):
+		raise ValueError("Invalid live streams response")
+	return findSubscriptionChannels(channel_name, channels)
+
+
 def isMovistarChannel(channel_name):
 	return bool(match(r'(?i)^(?:M[+.]|MOVISTAR\s*\+)', cleanIptvDisplayName(channel_name)))
 
@@ -2604,6 +2611,7 @@ class AssignService(ChannelSelectionBase):
 		self.session = session
 		ChannelSelectionBase.__init__(self, session)
 		self._screen_closed = False
+		self._api_request_id = 0
 		self.onClose.append(self._markScreenClosed)
 		self.bouquet_mark_edit = 0
 		self.secondSuscription = False
@@ -3969,17 +3977,23 @@ class AssignService(ChannelSelectionBase):
 		ref = self.getCurrentSelection()
 		return ref.toString()
 
+	def getAPIPage(self, url, timeout=None):
+		parsed = urlparse(url)
+		options = {"timeout": timeout} if timeout is not None else {}
+		if parsed.scheme == "https" and sslverify:
+			return getPage(str.encode(url), SSLFactory(parsed.hostname), **options)
+		return getPage(str.encode(url), **options)
+
 	def callAPI(self, url, callback):
+		self._api_request_id += 1
+		request_id = self._api_request_id
 		self['list2'].hide()
 		self["please"].show()
-		parsed = urlparse(url)
 		if self.storage:
 			self["please"].setText(language.get(lang, "31"))
-		if parsed.scheme == "https" and sslverify:
-			sslfactory = SSLFactory(parsed.hostname)
-			getPage(str.encode(url), sslfactory).addCallback(callback)
-		else:
-			getPage(str.encode(url)).addCallback(callback).addErrback(self.error)
+		request = self.getAPIPage(url)
+		request.addCallback(lambda data: callback(data) if not self._screen_closed and self._api_request_id == request_id else None)
+		request.addErrback(lambda failure: self.error(failure) if not self._screen_closed and self._api_request_id == request_id else None)
 
 	def suscription(self, url, callback):
 		parsed = urlparse(url)
@@ -4128,14 +4142,67 @@ class AssignService(ChannelSelectionBase):
 	def getChannels(self, data):
 		sref = str(self.getSref())
 		channel_satellite = str(ServiceReference(sref).getServiceName())
-		search_name = channel_satellite[2:6]
 		js = loads(data)
 		list = findSubscriptionChannels(channel_satellite, js)
+		if list:
+			self.showSubscriptionChannels(list)
+			return
+
+		request_id = self._api_request_id
+		selected_list = self.selectedList
+		self["please"].setText(language.get(lang, "270"))
+
+		def isCurrent():
+			return not self._screen_closed and self._api_request_id == request_id
+
+		def selectionChanged():
+			ref = self.getCurrentSelection()
+			return self.selectedList is not selected_list or ref is None or ref.toString() != sref
+
+		def showCategory():
+			self.showSubscriptionChannels([(str(ch['name']), str(ch['stream_id'])) for ch in js], focus=False)
+
+		def finished(matches):
+			if not isCurrent():
+				return
+			if selectionChanged():
+				showCategory()
+			elif matches:
+				self.showSubscriptionChannels(matches)
+				self.assignWidgetScript("#e5e619", language.get(lang, "271"))
+				self["managerlistchannels"].show()
+			else:
+				self.showCategoryMatches(channel_satellite, js)
+
+		def failed(failure):
+			if not isCurrent():
+				return
+			log("Global channel search failed: %s" % type(failure.value).__name__)
+			if selectionChanged():
+				showCategory()
+			else:
+				self.showCategoryMatches(channel_satellite, js)
+				self.session.open(MessageBox, language.get(lang, "272"), MessageBox.TYPE_ERROR)
+
+		def fetched(data):
+			if not isCurrent():
+				return
+			if selectionChanged():
+				showCategory()
+				return
+			deferred = deferToThread(searchAllSubscriptionChannels, data, channel_satellite)
+			deferred.addCallbacks(finished, failed)
+
+		request = self.getAPIPage(self.url + '&action=get_live_streams', timeout=30)
+		request.addCallbacks(fetched, failed)
+
+	def showCategoryMatches(self, channel_satellite, js):
+		search_name = channel_satellite[2:6]
+		list = []
 		if js:
-			if not list:
-				for match in js:
-					if str(channel_satellite[0:6]) in str(match['name'][0:12]):
-						list.append((str(match['name']), str(match['stream_id'])))
+			for match in js:
+				if str(channel_satellite[0:6]) in str(match['name'][0:12]):
+					list.append((str(match['name']), str(match['stream_id'])))
 			if list == []:
 				for match in js:
 					if str(search_name) in str(match.get('epg_channel_id', '')):
@@ -4151,6 +4218,9 @@ class AssignService(ChannelSelectionBase):
 			if list == []:
 				for match in js:
 					list.append((str(match['name']), str(match['stream_id'])))
+		self.showSubscriptionChannels(list)
+
+	def showSubscriptionChannels(self, list, focus=True):
 		self["status"].hide()
 		self['list2'].show()
 		self["please"].hide()
@@ -4158,9 +4228,10 @@ class AssignService(ChannelSelectionBase):
 		self["list2"].moveToIndex(0)
 		self.channels = list
 		self.in_channels = True
-		self.left()
-		sleep(0.2)
-		self.right()
+		if focus:
+			self.left()
+			sleep(0.2)
+			self.right()
 
 	def getChannelsForce(self, data):
 		list = []
