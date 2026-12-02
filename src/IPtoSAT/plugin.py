@@ -456,6 +456,22 @@ def cleanIptvDisplayName(channel_name):
 	return sub(r'(?i)\s*(?:UHD|FHD|HD|SD)$', '', name)
 
 
+def findSubscriptionChannels(channel_name, channels):
+	target = cleanChannelName(cleanIptvDisplayName(channel_name))
+	if not target:
+		return []
+	exact = []
+	numbered = []
+	for channel in channels:
+		name = cleanChannelName(cleanIptvDisplayName(str(channel["name"])))
+		entry = (str(channel["name"]), str(channel["stream_id"]))
+		if name == target:
+			exact.append(entry)
+		elif len(target) >= 4 and not target[-1].isdigit() and sub(r'\d+$', '', name) == target:
+			numbered.append(entry)
+	return exact + numbered
+
+
 def isMovistarChannel(channel_name):
 	return bool(match(r'(?i)^(?:M[+.]|MOVISTAR\s*\+)', cleanIptvDisplayName(channel_name)))
 
@@ -4113,15 +4129,16 @@ class AssignService(ChannelSelectionBase):
 		sref = str(self.getSref())
 		channel_satellite = str(ServiceReference(sref).getServiceName())
 		search_name = channel_satellite[2:6]
-		list = []
 		js = loads(data)
-		if js != []:
-			for match in js:
-				if str(channel_satellite[0:6]) in str(match['name'][0:12]):
-					list.append((str(match['name']), str(match['stream_id'])))
+		list = findSubscriptionChannels(channel_satellite, js)
+		if js:
+			if not list:
+				for match in js:
+					if str(channel_satellite[0:6]) in str(match['name'][0:12]):
+						list.append((str(match['name']), str(match['stream_id'])))
 			if list == []:
 				for match in js:
-					if str(search_name) in str(match['epg_channel_id']):
+					if str(search_name) in str(match.get('epg_channel_id', '')):
 						list.append((str(match['name']), str(match['stream_id'])))
 			if list == []:
 				for match in js:

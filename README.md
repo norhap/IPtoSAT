@@ -1,6 +1,15 @@
 # IPtoSAT
 ENIGMA2 PLUGIN IPtoSAT
 
+## Asignación de canales
+
+Al abrir una categoría de la suscripción, se buscan primero nombres equivalentes
+ignorando mayúsculas, acentos y sufijos de calidad. Si el canal del receptor no
+tiene número, también se muestran sus variantes numeradas para elegir entre
+ellas. La asignación sigue siendo manual: compruebe el canal antes de pulsar OK.
+Si no hay coincidencias se muestra la categoría completa; la tecla 2 permite
+abrirla completa directamente.
+
 ## Selección de categorías
 
 En los ajustes, elija directo, VOD, series o «Mis categorías» y abra la
