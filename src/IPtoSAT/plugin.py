@@ -601,7 +601,6 @@ def buildBouquetsFromM3U(input_file):
 				language = "todos" if "config.osd." not in settingsload.read() else "all"
 		else:
 			language = "all"
-		enigma2_file.write(f"#NAME {favorite_name}   ({language})\n")
 		channels = []
 		occupied_orders = []
 		skip_channel = False
@@ -779,6 +778,7 @@ def buildBouquetsFromM3U(input_file):
 		for i, channel in enumerate(unordered_channels, start=max_order + 1):
 			ordered_channels.append((i, *channel[1:]))
 		ordered_channels.sort(key=lambda x: x[0])
+		enigma2_file.write(f"#NAME {favorite_name}   ({language}   {len(ordered_channels)})\n")
 		for _, channel_reference, enigma2_url, channel_name in ordered_channels:
 			enigma2_file.write("#SERVICE {}{}\n".format(channel_reference, enigma2_url))
 			enigma2_file.write("#DESCRIPTION {}\n".format(channel_name))
