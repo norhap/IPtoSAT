@@ -480,13 +480,51 @@ def searchAllSubscriptionChannels(data, channel_name):
 
 
 def isMovistarChannel(channel_name):
-	return bool(match(r'(?i)^(?:M[+.]|MOVISTAR\s*\+)', cleanIptvDisplayName(channel_name)))
+	return bool(match(r'(?i)^(?:M[+.]|MOVISTAR(?:\b|\+))', cleanIptvDisplayName(channel_name)))
+
+
+def normalizeMovistarName(channel_name):
+	name = cleanIptvDisplayName(channel_name)
+	if match(r'(?i)^movistar\s*(?:\+|plus)$', name):
+		return "movistarplus"
+	name = sub(r'(?i)^movistar(?:\s*\+|\s+plus)?\s*', 'm', name)
+	return cleanChannelName(name)
+
+
+def buildMovistarReferenceIndex(satellite_reference):
+	index = {}
+	for name, reference in satellite_reference.items():
+		if not name.startswith("m"):
+			continue
+		quality = "hd" if name.endswith("hd") else "sd" if name.endswith("sd") else "base"
+		key = normalizeMovistarName(name[:-2] if quality != "base" else name)
+		index.setdefault(key, {}).setdefault(quality, []).append(reference)
+	return index
+
+
+def findMovistarReference(channel_name, index):
+	suffix = search(r'(?i)(UHD|FHD|HD|SD)\s*$', channel_name)
+	quality = suffix.group(1).lower() if suffix else "base"
+	choices = index.get(normalizeMovistarName(channel_name), {})
+	preferences = ("hd", "base", "sd") if quality in ("hd", "fhd", "uhd") else ("sd", "base", "hd")
+	for preference in preferences:
+		candidates = choices.get(preference, [])
+		if candidates:
+			if len({candidate[0] for candidate in candidates}) == 1:
+				return candidates[0]
+			log("EPG satellite reference is ambiguous for %s (%s)" % (channel_name, preference))
+			return None
+	return None
 
 
 def satelliteReferenceMatchesChannel(channel_name, reference):
 	sat_name = ServiceReference(reference).getServiceName()
-	name = cleanChannelName(cleanIptvDisplayName(channel_name))
-	sat_name = cleanChannelName(cleanIptvDisplayName(sat_name)) if sat_name else ""
+	if isMovistarChannel(channel_name):
+		name = normalizeMovistarName(channel_name)
+		sat_name = normalizeMovistarName(sat_name) if sat_name and isMovistarChannel(sat_name) else ""
+	else:
+		name = cleanChannelName(cleanIptvDisplayName(channel_name))
+		sat_name = cleanChannelName(cleanIptvDisplayName(sat_name)) if sat_name else ""
 	if sat_name and (sat_name == name or {sat_name, name} == {"scifi", "syfy"}):
 		return True
 	log("EPG satellite reference does not match %s: %s" % (channel_name, reference))
@@ -503,7 +541,8 @@ def getTdtEPGReference(channel_name):
 
 def getIptvEPGReference(channel_name):
 	name = cleanIptvDisplayName(channel_name)
-	tsid = IPTV_EPG_REFERENCES.get(cleanChannelName(name))
+	key = normalizeMovistarName(name) if isMovistarChannel(name) else cleanChannelName(name)
+	tsid = IPTV_EPG_REFERENCES.get(key)
 	if tsid is not None:
 		return "4097:0:1:7000:%s:FFFE:C00000:0:0:0:" % tsid
 	return None
@@ -593,6 +632,7 @@ def buildBouquetsFromM3U(input_file):
 	vod_posters = {}
 	bouquets_categories = {categorie: [] for categorie in categories.keys()}
 	satellite_reference = loadSatelliteReference(REFERENCES_FILE)
+	movistar_reference_index = buildMovistarReferenceIndex(satellite_reference)
 	favorite_name = splitext(basename(input_file))[0]
 	output_file = join(ENIGMA2_PATH, "userbouquet." + favorite_name + ".tv")
 	with open(output_file, "w") as enigma2_file:
@@ -641,12 +681,10 @@ def buildBouquetsFromM3U(input_file):
 					order = None
 					if "FHD" in channel_name:
 						channel_name = channel_name.upper().replace("ES** | ", "").replace("ES: ", "").replace("FHD", "HD")
-						if "HD" in channel_name and "US:" not in channel_name and "WEST" not in channel_name and "GR" not in channel_name:
+						if "HD" in channel_name and "US:" not in channel_name and "WEST" not in channel_name and "GR" not in channel_name and not isMovistarChannel(channel_name):
 							matching_channel_name = findChannelWithKeyword(channel_name, satellite_reference)
 							if matching_channel_name:
 								channel_reference, channel_display_name, order = satellite_reference.get(matching_channel_name.lower(), ("4097:0:1:0:0:0:0:0:0:0:", None, None))
-								if isMovistarChannel(channel_name) and not satelliteReferenceMatchesChannel(channel_name, channel_reference):
-									channel_reference, channel_display_name, order = "4097:0:1:0:0:0:0:0:0:0:", None, None
 								if channel_display_name:
 									channel_name = channel_display_name
 								if order is not None:
@@ -660,6 +698,15 @@ def buildBouquetsFromM3U(input_file):
 					else:
 						channel_reference = "4097:0:1:0:0:0:0:0:0:0:"
 						order = None
+					if channel_reference == "4097:0:1:0:0:0:0:0:0:0:" and isMovistarChannel(channel_name):
+						sat_ref = findMovistarReference(channel_name, movistar_reference_index)
+						if sat_ref and satelliteReferenceMatchesChannel(channel_name, sat_ref[0]):
+							channel_reference, channel_display_name, order = sat_ref
+							channel_reference = sub(r'^1:', '4097:', channel_reference)
+							if channel_display_name:
+								channel_name = channel_display_name
+							if order is not None:
+								occupied_orders.append(order)
 				if line.startswith("http"):
 					if channel_reference is not None:
 						channel_url = line.strip()
@@ -670,12 +717,13 @@ def buildBouquetsFromM3U(input_file):
 						enigma2_url = enigma2_url.replace(":", "%3a")
 						if exists("/etc/epgimport/iptosat.channels.xml"):
 							channel_name_upper = channel_name.upper()
-							if channel_reference == "4097:0:1:0:0:0:0:0:0:0:":
+							cleaned_epg_name = cleanChannelName(cleanIptvDisplayName(channel_name))
+							if channel_reference == "4097:0:1:0:0:0:0:0:0:0:" and not isMovistarChannel(channel_name):
 								iptv_name = cleanIptvDisplayName(channel_name)
 								sat_ref = satellite_reference.get(cleanChannelName(iptv_name))
 								if sat_ref and satelliteReferenceMatchesChannel(iptv_name, sat_ref[0]):
 									channel_reference = sub(r'^1:', '4097:', sat_ref[0])
-							if "AMC " in channel_name_upper and "SELEKT" not in channel_name_upper and "CRIME" not in channel_name_upper and "BREAK" not in channel_name_upper:
+							if cleaned_epg_name == "amc":
 								channel_reference = "4097:0:C9:23AB:44A:1:C00000:0:0:0:"
 							if "HOLLYWOOD " in channel_name_upper:
 								channel_reference = "4097:0:C9:23AC:44A:1:C00000:0:0:0:"
@@ -697,11 +745,11 @@ def buildBouquetsFromM3U(input_file):
 								channel_reference = "4097:0:C0:23BF:44A:1:C00000:0:0:0:"
 							if "AXN MOVIES" in channel_name_upper:
 								channel_reference = "4097:0:C0:23C0:44A:1:C00000:0:0:0:"
-							if "AMC SELEKT" in channel_name_upper:
+							if cleaned_epg_name == "amcselekt":
 								channel_reference = "4097:0:1:7000:41:001:C00000:0:0:0:"
-							if "AMC BREAK" in channel_name_upper:
+							if cleaned_epg_name == "amcbreak":
 								channel_reference = "4097:0:1:7000:42:002:C00000:0:0:0:"
-							if "AMC CRIME" in channel_name_upper and "NAT" not in channel_name_upper:
+							if cleaned_epg_name == "amccrime":
 								channel_reference = "4097:0:1:7000:43:003:C00000:0:0:0:"
 							if "AXN " in channel_name_upper and "AXN MOVIES" not in channel_name_upper:
 								channel_reference = "4097:0:1:7477:3F0:1:C00000:0:0:0:"

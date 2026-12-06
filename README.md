@@ -77,8 +77,18 @@ zona. Los canales de Movistar disponibles por satélite deben mantener su
 referencia DVB y no añadirse al mapa de EPG IPTV. Cuando el nombre IPTV de
 Movistar coincide con una entrada de `iptosatreferences`, se reutiliza su clave
 EPG DVB incluso para variantes SD, siempre que el nombre del servicio DVB
-coincida; también se aplica a otros canales con referencia de satélite. La
-guía depende de la recepción DVB.
+coincida; también se aplica a otros canales con referencia de satélite. Los
+prefijos `MOVISTAR`, `MOVISTAR+`, `MOVISTAR PLUS` y `M+` se comparan como equivalentes; se
+mantienen los números de canal y se prioriza la calidad HD o SD solicitada.
+Si hay varias referencias posibles para la misma calidad o el nombre del
+servicio DVB no coincide, no se asigna una referencia por suposición. Es
+necesario tener el servicio DVB en la lista y disponer de su guía. Las
+variantes `MOVISTAR POPUP 1` y `MOVISTAR POPUP 2` también se reconocen
+para la guía IPTV, igual que las variantes con prefijo `M+`.
+
+Los canales AMC, AMC Break, AMC Crime y AMC Selekt usan sus referencias IPTV
+propias. Los nombres se comparan sin espacios ni sufijo de calidad; otros
+canales de AMC no reciben automáticamente la guía de AMC.
 
 Las referencias IPTV adicionales cubren canales de ES1 y Rakuten España,
 incluidas variantes diferenciadas de Iberalia, OneToro y Pop Up 1 y 2. Un
