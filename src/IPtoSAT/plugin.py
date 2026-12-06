@@ -41,7 +41,7 @@ from Screens.MessageBox import MessageBox
 from Screens.ChoiceBox import ChoiceBox
 from Screens.Standby import TryQuitMainloop
 from Screens.Toast import Toast
-from .epgchannels import updateEPGChannelIds
+from .epgchannels import ensureSportsEPGChannels, updateEPGChannelIds
 from . import atresmedia, tdtchannels
 from .vodposters import MARKED_CATEGORIES, POSTER_INDEX, image_url, marked_categories, read_json, save_json, service_key
 from .categories import SELECTION_FILE, category_map, category_matchers, current_provider, entries, excluded_bouquets, fetch_catalog, match_category, read_selections, remove_excluded_entries, save_provider
@@ -449,6 +449,30 @@ IPTV_EPG_REFERENCES = {
 	"vivircongatos": "177", "vivirconperros": "178",
 }
 
+SPORTS_EPG_REFERENCES = {
+	"laliga": "179", "laligatv": "179", "mlaliga": "179", "mlaligatv": "179",
+	"laliga2": "17A", "laligatv2": "17A", "mlaliga2": "17A", "mlaligatv2": "17A",
+	"laliga3": "17B", "laligatv3": "17B", "mlaliga3": "17B", "mlaligatv3": "17B",
+	"laliga4": "17C", "laligatv4": "17C", "mlaliga4": "17C", "mlaligatv4": "17C",
+	"daznlaliga": "17D", "daznlaliga2": "17E",
+	"ligahypermotion": "17F", "laligahypermotion": "17F", "laligatvhypermotion": "17F",
+	"ligahypermotion2": "180", "laligahypermotion2": "180", "laligatvhypermotion2": "180",
+	"ligahypermotion3": "181", "laligahypermotion3": "181", "laligatvhypermotion3": "181",
+	"laligatvbar": "182", "laligatvbar2": "183", "laligatvbar3": "184",
+	"laligatvbar4": "185", "laligatvbar5": "186",
+	"primerafederacion": "187", "movistarprimerafederacion": "187", "mprimerafederacion": "187",
+	"ligadecampeones": "188", "ligacampeones": "188", "lcampeones": "188",
+	"mligadecampeones": "188", "mligacampeones": "188", "mlcampeones": "188",
+	"ligadecampeones2": "189", "ligacampeones2": "189", "lcampeones2": "189", "lcampeon2": "189",
+	"mligadecampeones2": "189", "mligacampeones2": "189", "mlcampeones2": "189", "mlcampeon2": "189",
+	"ligadecampeones3": "18A", "ligacampeones3": "18A", "lcampeones3": "18A", "lcampeon3": "18A",
+	"mligadecampeones3": "18A", "mligacampeones3": "18A", "mlcampeones3": "18A", "mlcampeon3": "18A",
+	"ligadecampeones4": "18B", "ligacampeones4": "18B", "lcampeones4": "18B", "lcampeon4": "18B",
+	"mligadecampeones4": "18B", "mligacampeones4": "18B", "mlcampeones4": "18B", "mlcampeon4": "18B",
+	"ligadecampeoneshdr": "18C", "ligacampeoneshdr": "18C", "lcampeoneshdr": "18C",
+	"mligadecampeoneshdr": "18C", "mligacampeoneshdr": "18C", "mlcampeoneshdr": "18C",
+}
+
 
 def cleanIptvDisplayName(channel_name):
 	name = sub(r'(?i)^ES(?:\*+)?\s*(?:\||:)\s*', '', channel_name.strip())
@@ -548,6 +572,23 @@ def getIptvEPGReference(channel_name):
 	return None
 
 
+def getSportsEPGReference(channel_name):
+	name = cleanIptvDisplayName(channel_name)
+	name = sub(r'(?i)\s+(?:satelite|satélite|orange|fibra)$', '', name)
+	key = normalizeMovistarName(name) if isMovistarChannel(name) else cleanChannelName(name)
+	tsid = SPORTS_EPG_REFERENCES.get(key)
+	if tsid is not None:
+		return "4097:0:1:7000:%s:FFFE:C00000:0:0:0:" % tsid
+	return None
+
+
+def isSportsEPGFamily(channel_name):
+	name = cleanIptvDisplayName(channel_name)
+	key = normalizeMovistarName(name) if isMovistarChannel(name) else cleanChannelName(name)
+	return key.startswith(("laliga", "ligahypermotion", "mlaliga", "daznlaliga", "primerafederacion", "mprimerafederacion",
+		"ligadecampeones", "ligacampeones", "lcampeones", "lcampeon", "mligadecampeones", "mligacampeones", "mlcampeones", "mlcampeon"))
+
+
 def isValidName(name):
 	return bool(match(r'^[\w\s#]+$', name))
 
@@ -621,6 +662,9 @@ def orderChannels(channels_list):
 def buildBouquetsFromM3U(input_file):
 	if not exists(input_file) or not exists(REFERENCES_FILE):
 		return False
+	epg_channels_path = FOLDER_EPGIMPORT + "iptosat.channels.xml"
+	if exists(epg_channels_path) and ensureSportsEPGChannels(epg_channels_path, EPG_CHANNELS_XML):
+		log("IPToSAT sports EPG channel map updated")
 	categories = getCategories() or {}
 	selection = None
 	matchers = None
@@ -679,12 +723,20 @@ def buildBouquetsFromM3U(input_file):
 						channel_logo = image_url(logo_match.group(1))
 					channel_reference = "4097:0:1:0:0:0:0:0:0:0:"
 					order = None
+					sports_epg_reference = getSportsEPGReference(channel_name)
+					sports_epg_family = isSportsEPGFamily(channel_name)
 					if "FHD" in channel_name:
 						channel_name = channel_name.upper().replace("ES** | ", "").replace("ES: ", "").replace("FHD", "HD")
 						if "HD" in channel_name and "US:" not in channel_name and "WEST" not in channel_name and "GR" not in channel_name and not isMovistarChannel(channel_name):
 							matching_channel_name = findChannelWithKeyword(channel_name, satellite_reference)
 							if matching_channel_name:
-								channel_reference, channel_display_name, order = satellite_reference.get(matching_channel_name.lower(), ("4097:0:1:0:0:0:0:0:0:0:", None, None))
+								sat_ref = satellite_reference.get(matching_channel_name.lower(), ("4097:0:1:0:0:0:0:0:0:0:", None, None))
+								if not sports_epg_family or satelliteReferenceMatchesChannel(channel_name, sat_ref[0]):
+									channel_reference, channel_display_name, order = sat_ref
+								else:
+									channel_display_name = None
+								if sports_epg_family and channel_reference != "4097:0:1:0:0:0:0:0:0:0:":
+									channel_reference = sub(r'^1:', '4097:', channel_reference)
 								if channel_display_name:
 									channel_name = channel_display_name
 								if order is not None:
@@ -784,6 +836,8 @@ def buildBouquetsFromM3U(input_file):
 							iptv_reference = getIptvEPGReference(channel_name)
 							if iptv_reference is not None and (not isMovistarChannel(channel_name) or channel_reference == "4097:0:1:0:0:0:0:0:0:0:"):
 								channel_reference = iptv_reference
+							if sports_epg_reference is not None and channel_reference == "4097:0:1:0:0:0:0:0:0:0:":
+								channel_reference = sports_epg_reference
 							if channel_reference == "4097:0:1:0:0:0:0:0:0:0:":
 								tdt_reference = getTdtEPGReference(channel_name)
 								if tdt_reference is not None:

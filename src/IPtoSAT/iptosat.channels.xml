@@ -141,6 +141,28 @@
 <channel id="Vivir.con.gatos.es">4097:0:1:7000:177:FFFE:C00000:0:0:0:http%3a//</channel>
 <channel id="Vivir.con.perros.es">4097:0:1:7000:178:FFFE:C00000:0:0:0:http%3a//</channel>
 
+<!-- IPToSAT sports IPTV | EPGShare ES1 -->
+<channel id="M+.LALIGA.TV.es">4097:0:1:7000:179:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="M+.LALIGA.TV.2.es">4097:0:1:7000:17A:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="M+.LALIGA.TV.3.es">4097:0:1:7000:17B:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="M+.LALIGA.TV.4.es">4097:0:1:7000:17C:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="DAZN.LaLiga.es">4097:0:1:7000:17D:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="DAZN.LaLiga.2.es">4097:0:1:7000:17E:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="LaLiga.TV.Hypermotion.es">4097:0:1:7000:17F:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="LaLiga.TV.Hypermotion.2.es">4097:0:1:7000:180:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="LaLiga.TV.Hypermotion.3.es">4097:0:1:7000:181:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="LaLiga.TV.es">4097:0:1:7000:182:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="LALIGA.TV.BAR.2.es">4097:0:1:7000:183:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="LALIGA.TV.BAR.3.es">4097:0:1:7000:184:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="LLALIGA.TV.BAR.4.es">4097:0:1:7000:185:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="LALIGA.TV.BAR.5.es">4097:0:1:7000:186:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="Primera.Federación.es">4097:0:1:7000:187:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="Movistar.Liga.de.Campeones.es">4097:0:1:7000:188:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="Movistar.Liga.de.Campeones.2.es">4097:0:1:7000:189:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="Movistar.Liga.de.Campeones.3.es">4097:0:1:7000:18A:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="Movistar.Liga.de.Campeones.4.es">4097:0:1:7000:18B:FFFE:C00000:0:0:0:http%3a//</channel>
+<channel id="M+.Liga.de.Campeones.HDR.es">4097:0:1:7000:18C:FFFE:C00000:0:0:0:http%3a//</channel>
+
 <!-- Atresmedia / Atresplayer - directos oficiales | EPGShare ES1 -->
 <!-- userbouquet.iptosat_atresmedia.tv: referencias estables, sin enlaces temporales -->
 <channel id="Antena.3.es">4097:0:1:1224:48FB:D4CC:FABD88A0:0:0:0:http%3a//</channel>

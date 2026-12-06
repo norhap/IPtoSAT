@@ -95,6 +95,16 @@ incluidas variantes diferenciadas de Iberalia, OneToro y Pop Up 1 y 2. Un
 nombre sin número como `M+ PopUP` no permite distinguir los dos últimos y se
 deja sin asignación en lugar de escoger una guía potencialmente incorrecta.
 
+Para LaLiga, DAZN LaLiga, LaLiga TV Bar, Hypermotion, Primera Federación y
+Liga de Campeones se
+usan fuentes ES1 con referencias IPTV independientes cuando no se ha encontrado
+una referencia DVB coincidente. Se reconocen los sufijos Satélite, Fibra y
+Orange sin confundir los canales numerados; una variante desconocida no se
+asigna por aproximación. La EPG DVB real no se modifica. Las guías y los eventos
+disponibles dependen de EPGShare; algunos canales pueden aparecer sin eventos.
+Al regenerar los bouquets se añaden las entradas deportivas que falten al mapa
+de EPGImport instalado, conservando el resto de sus entradas.
+
 Tras actualizar el plugin y el mapa de EPGImport instalado, hay que regenerar
 los bouquets IPTV para aplicar las referencias nuevas.
 

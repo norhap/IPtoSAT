@@ -15,6 +15,55 @@ EPG_SECTION_RE = re.compile(r"^--\s*epg_ripper_ES1\s*--$", re.IGNORECASE)
 NEXT_SECTION_RE = re.compile(r"^--\s*epg_ripper_", re.IGNORECASE)
 GENERIC_ID_TOKENS = {"canal", "channel", "hd", "por", "tv", "uhd"}
 PREFIX_ID_TOKENS = {"amc", "c"}
+SPORTS_EPG_TSIDS = {
+	"179", "17A", "17B", "17C", "17D", "17E", "17F", "180",
+	"181", "182", "183", "184", "185", "186", "187",
+	"188", "189", "18A", "18B", "18C",
+}
+
+
+def _serviceKey(channel):
+	return ":".join((channel.text or "").strip().lower().split(":")[:10])
+
+
+def ensureSportsEPGChannels(channels_path, bundled_path):
+	with open(bundled_path, "r", encoding="utf-8") as channel_file:
+		bundled = ET.parse(channel_file)
+	required = {}
+	for channel in bundled.getroot().findall("channel"):
+		fields = (channel.text or "").strip().split(":")
+		if len(fields) >= 10 and fields[:4] == ["4097", "0", "1", "7000"] and fields[4] in SPORTS_EPG_TSIDS and fields[5] == "FFFE":
+			required[_serviceKey(channel)] = channel
+	if len(required) != len(SPORTS_EPG_TSIDS):
+		raise ValueError("Incomplete bundled sports EPG channel map")
+
+	with open(channels_path, "r", encoding="utf-8", newline="") as channel_file:
+		contents = channel_file.read()
+	root = ET.fromstring(contents)
+	if root.tag != "channels":
+		raise ValueError("Invalid IPToSAT EPG channel map root")
+	mapped = {}
+	for channel in root.findall("channel"):
+		mapped.setdefault(_serviceKey(channel), set()).add(channel.get("id", "").lower())
+	missing = []
+	for key, channel in required.items():
+		ids = mapped.get(key, set())
+		if ids and ids != {channel.get("id", "").lower()}:
+			raise ValueError("Sports EPG reference already used by another channel: " + key)
+		if not ids:
+			missing.append(channel)
+	if not missing:
+		return False
+	before, closing, after = contents.rpartition("</channels>")
+	if not closing:
+		raise ValueError("Cannot locate IPToSAT EPG channel map closing tag")
+	additions = "\n<!-- IPToSAT sports IPTV | EPGShare ES1 -->\n"
+	additions += "\n".join(ET.tostring(channel, encoding="unicode") for channel in missing) + "\n"
+	updated = before + additions + closing + after
+	if len(ET.fromstring(updated).findall("channel")) != len(root.findall("channel")) + len(missing):
+		raise ValueError("Updating sports EPG changed the channel map structure")
+	_writeChannels(channels_path, updated)
+	return True
 
 
 def _channelIdKeys(channel_id):
@@ -140,7 +189,11 @@ def updateEPGChannelIds(channels_path):
 	updated_xml, report = reconcileChannelIds(channels_xml, source_ids)
 	if not report["updated"]:
 		return report
+	_writeChannels(channels_path, updated_xml)
+	return report
 
+
+def _writeChannels(channels_path, updated_xml):
 	path = abspath(channels_path)
 	backup_path = path + ".bak"
 	if not exists(backup_path):
@@ -167,5 +220,3 @@ def updateEPGChannelIds(channels_path):
 		if temp_path and exists(temp_path):
 			unlink(temp_path)
 		raise
-
-	return report
