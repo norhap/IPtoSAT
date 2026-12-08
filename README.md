@@ -61,6 +61,14 @@ las imágenes, que podrían incluir datos privados del proveedor: no lo comparta
 Si el mismo servicio aparece también en un bouquet no marcado, se identifica
 por su dirección de reproducción y utilizará igualmente su carátula.
 
+En Enigma2 y OctEtFHD compatibles, los servicios de categorías marcadas
+muestran en la InfoBar el tiempo y progreso del VOD si el reproductor conoce
+su duración. Las teclas dedicadas de avance y retroceso realizan saltos con
+el intervalo corto configurado para la búsqueda; las teclas numéricas siguen
+sirviendo para cambiar de canal. La disponibilidad de saltos depende del
+reproductor y del servidor. Actualice tanto Enigma2 como la skin para utilizar
+esta función.
+
 ## Actualización del catálogo de listas
 
 El botón amarillo descarga e indexa las listas de Jungle y ChannelLists en
