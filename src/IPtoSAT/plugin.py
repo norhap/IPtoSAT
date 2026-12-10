@@ -1,9 +1,9 @@
-from enigma import iPlayableService, iServiceInformation, iFrontendInformation, eDVBDB, eTimer, eActionMap, gRGB, eConsoleAppContainer, getDesktop
+from enigma import iPlayableService, iServiceInformation, iFrontendInformation, eDVBDB, eTimer, eActionMap, gRGB, eConsoleAppContainer, eServiceReference, getBestPlayableServiceReference, getDesktop
 from boxbranding import getBoxType  # MODEL import from getBoxType for all images OE
 from requests import get
 from process import ProcessList
 from urllib.request import urlopen, Request
-from urllib.parse import urlparse, urlsplit, urlunsplit
+from urllib.parse import unquote, urlparse, urlsplit, urlunsplit
 from twisted.web.client import getPage
 from twisted.internet import reactor
 from twisted.internet.threads import deferToThread
@@ -24,6 +24,7 @@ from ServiceReference import ServiceReference
 from timer import TimerEntry
 from Tools.Directories import SCOPE_CONFIG, SCOPE_PLUGINS, fileContains, fileExists, isPluginInstalled, resolveFilename
 from Tools.StbHardware import getFPWasTimerWakeup
+from Tools.Notifications import AddPopup
 from Plugins.Plugin import PluginDescriptor
 from Components.config import config, getConfigListEntry, ConfigClock, ConfigSelection, ConfigYesNo, ConfigText, ConfigSubsection, ConfigEnableDisable, ConfigSubDict
 from Components.ActionMap import ActionMap
@@ -2207,6 +2208,17 @@ class IPToSAT(Screen):
 		self.playerExitTimer.callback.append(self.__playerExitTimeout)
 		self.resumePlaybackTimer = eTimer()
 		self.resumePlaybackTimer.callback.append(self.__resumePlayback)
+		self.pendingInstantRecording = None
+		self.instantRecording = None
+		self.instantRecordingRefs = set()
+		self.instantRecordingHost = None
+		self.instantRecordingTimer = eTimer()
+		self.instantRecordingTimer.callback.append(self.__startInstantRecording)
+		self.blockedPlayback = None
+		self.blockedPlaybackTimer = eTimer()
+		self.blockedPlaybackTimer.callback.append(self.__clearBlockedPlayback)
+		self.session.ipToSAT = self
+		self.session.nav.ipToSAT = self
 		if hasattr(self.session.nav, "playServiceExtensions") and hasattr(self.session.nav, "originalPlayingServiceReference"):
 			self.session.nav.playServiceExtensions.insert(0, self.__deferPlayback)
 			self.onClose.append(self.__removePlaybackExtension)
@@ -2217,28 +2229,308 @@ class IPToSAT(Screen):
 		self.pendingPlayback = None
 		self.playerExitTimer.stop()
 		self.resumePlaybackTimer.stop()
+		self.instantRecordingTimer.stop()
+		self.pendingInstantRecording = None
+		self.blockedPlaybackTimer.stop()
+		self.blockedPlayback = None
+		if getattr(self.session, "ipToSAT", None) is self:
+			del self.session.ipToSAT
+		if getattr(self.session.nav, "ipToSAT", None) is self:
+			del self.session.nav.ipToSAT
 		self.session.nav.playServiceExtensions.remove(self.__deferPlayback)
 
-	def __deferPlayback(self, navigation, ref, event, infoBar):
+	def __instantRecordingBusy(self):
+		if self.instantRecording is not None and (self.instantRecording.state >= self.instantRecording.StateEnded
+				or (self.instantRecording.cancelled and getattr(self.instantRecording, "record_service", None) is None)):
+			self.instantRecording = None
+			self.instantRecordingRefs.clear()
+			self.instantRecordingHost = None
+		return self.pendingInstantRecording is not None or self.instantRecording is not None
+
+	def __instantRecordingError(self, reason, message="274"):
+		print(f"[IPToSAT] instant recording: {reason}")
+		self.session.open(MessageBox, language.get(lang, message), type=MessageBox.TYPE_ERROR)
+
+	@staticmethod
+	def __recordingDetails(ref):
+		if not config.plugins.IPToSAT.enable.value:
+			return None
+		ref = ref.ref if isinstance(ref, ServiceReference) else ref
+		if ref is None:
+			raise ValueError("missing recording service reference")
+		if ref.flags & eServiceReference.isGroup:
+			ref = getBestPlayableServiceReference(ref, eServiceReference()) or ref
+		playlist = getPlaylist()
+		if playlist is None and fileExists(PLAYLIST_PATH):
+			raise ValueError("unreadable playlist")
+		if playlist is not None and not isinstance(playlist, dict):
+			raise ValueError("invalid playlist")
+		channels = playlist.get("playlist") if playlist is not None else []
+		if not isinstance(channels, list) or not all(isinstance(channel, dict) for channel in channels):
+			raise ValueError("invalid playlist")
+		channel = next((channel for channel in channels if channel.get("sref") == ref.toString()), None)
+		url = channel.get("url") if channel is not None else ref.getPath()
+		if channel is None and not url.lower().startswith(("http://", "https://")):
+			return None
+		if not isinstance(url, str):
+			raise ValueError("missing recording URL")
+		parsed = urlsplit(url)
+		if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.port == 0:
+			raise ValueError("invalid recording URL")
+		if channel is None:
+			domain = config.plugins.IPToSAT.domain.value
+			host = urlsplit(domain if "://" in domain else "http://" + domain).hostname
+			username = config.plugins.IPToSAT.username.value
+			if parsed.hostname != host and not (username and username in unquote(parsed.path).split("/")):
+				return None
+			recordRef = ref
+		else:
+			recordRef = eServiceReference(eServiceReference.idServiceMP3, 0, url)
+			for index in range(8):
+				recordRef.setUnsignedData(index, ref.getUnsignedData(index))
+			recordRef.setName(ServiceReference(ref).getServiceName())
+		refs = {channel["sref"] for channel in channels if isinstance(channel.get("sref"), str)}
+		return recordRef, refs, parsed.hostname.lower()
+
+	@classmethod
+	def resolveRecordingReference(cls, ref):
+		details = cls.__recordingDetails(ref)
+		return details[0] if details is not None else ref
+
+	def __nativeRecorderAvailable(self):
+		return not (isPluginInstalled("ServiceHisilicon")
+			or (isPluginInstalled("ServiceApp") and config.plugins.serviceapp.servicemp3.replace.value))
+
+	def recordingWarning(self, ref, active=False):
+		try:
+			handled = self.__recordingDetails(ref) is not None
+		except (OSError, ValueError):
+			print("[IPToSAT] cannot resolve service for recording warning")
+			return language.get(lang, "274")
+		if handled and not allowsMultipleRecordings():
+			return language.get(lang, "280" if active else "279")
+		return None
+
+	def validateRecordingTimer(self, ref, external=False):
+		try:
+			details = self.__recordingDetails(ref)
+		except (OSError, ValueError):
+			self.__instantRecordingError("cannot resolve timer service")
+			return False
+		if details is None:
+			return True
+		if not self.__nativeRecorderAvailable():
+			self.__instantRecordingError("native ServiceMP3 backend required", "277")
+			return False
+		if external and details[0].toString() != ServiceReference(ref).toString():
+			self.__instantRecordingError("linked DVB timers must be recorded locally", "282")
+			return False
+		return True
+
+	def __otherSubscriptionRecording(self, entry=None):
+		self.__instantRecordingBusy()
+		if self.instantRecording is not None and self.instantRecording is not entry:
+			return self.instantRecording
+		for other in self.session.nav.RecordTimer.timer_list:
+			if other is not entry and not other.justplay and getattr(other, "record_service", None) is not None:
+				if self.__recordingDetails(other.service_ref) is not None:
+					return other
+		return None
+
+	def prepareRecording(self, entry):
+		try:
+			details = self.__recordingDetails(entry.service_ref)
+		except (OSError, ValueError):
+			return self.__rejectScheduledRecording(entry, "cannot resolve recording URL")
+		if details is None:
+			return "ready"
+		if not self.__nativeRecorderAvailable():
+			return self.__rejectScheduledRecording(entry, "native ServiceMP3 backend required", "277")
+		recordRef, refs, host = details
+		if not allowsMultipleRecordings():
+			if self.pendingInstantRecording is not None:
+				return self.__rejectScheduledRecording(entry, "subscription connection already reserved", "281")
+			try:
+				other = self.__otherSubscriptionRecording(entry)
+			except (OSError, ValueError):
+				return self.__rejectScheduledRecording(entry, "cannot identify existing recording")
+			if other is not None:
+				if other.end <= entry.begin and time() < entry.begin:
+					return "waiting"
+				return self.__rejectScheduledRecording(entry, "subscription is already recording", "281")
+			if self.instantRecording is not entry:
+				self.instantRecording = entry
+				self.instantRecordingRefs = refs
+				self.instantRecordingHost = host
+				self.instantRecordingDeadline = time() + 10
+				current = self.session.nav.getCurrentlyPlayingServiceReference()
+				try:
+					stopPlayback = self.container.running() or (current is not None and self.__recordingDetails(current) is not None)
+				except (OSError, ValueError):
+					return self.__rejectScheduledRecording(entry, "cannot identify current playback")
+				if stopPlayback:
+					self.session.nav.stopService()
+					self.__stopPlayer()
+			if self.container.running():
+				if time() >= self.instantRecordingDeadline:
+					return self.__rejectScheduledRecording(entry, "player exit timed out", "269")
+				return "waiting"
+			entry.iptosatRecordingProtected = True
+		entry.iptosatRecordingRef = recordRef
+		return "ready"
+
+	def __rejectScheduledRecording(self, entry, reason, message="274"):
+		entry.log(1, "IPToSAT: " + reason)
+		AddPopup(language.get(lang, message), type=MessageBox.TYPE_ERROR, timeout=10)
+		self.finishRecording(entry)
+		return "failed"
+
+	def finishRecording(self, entry):
+		if self.instantRecording is entry:
+			self.instantRecording = None
+			self.instantRecordingRefs.clear()
+			self.instantRecordingHost = None
+		for attribute in ("iptosatRecordingRef", "iptosatRecordingProtected"):
+			if hasattr(entry, attribute):
+				delattr(entry, attribute)
+
+	def recordInstant(self, ref, startRecording):
+		try:
+			occupied = not allowsMultipleRecordings() and self.__otherSubscriptionRecording() is not None
+		except (OSError, ValueError):
+			self.__instantRecordingError("cannot identify existing recording")
+			return
+		if self.__instantRecordingBusy() or occupied:
+			self.__instantRecordingError("another recording or handover is active")
+			return
+		if not hasattr(self.session.nav, "playServiceExtensions") or self.__deferPlayback not in self.session.nav.playServiceExtensions:
+			self.__instantRecordingError("Navigation extension support missing")
+			return
+		if not self.__nativeRecorderAvailable():
+			self.__instantRecordingError("native ServiceMP3 backend required", "277")
+			return
+		logical = self.session.nav.getCurrentlyPlayingServiceOrGroup()
+		current = self.session.nav.getCurrentlyPlayingServiceReference()
+		if not config.plugins.IPToSAT.enable.value or logical is None or current is None or ServiceReference(ref).toString() != logical.toString():
+			self.__instantRecordingError("selected service is not the playing service")
+			return
+		try:
+			details = self.__recordingDetails(current)
+		except (OSError, ValueError):
+			self.__instantRecordingError("cannot resolve playing service")
+			return
+		if details is None:
+			self.__instantRecordingError("playing service is not linked")
+			return
+		recordRef, refs, host = details
+		request = (logical.toString(), recordRef, startRecording)
+		self.pendingInstantRecording = request
+		self.instantRecordingRefs = refs
+		self.instantRecordingHost = host
+		self.session.openWithCallback(lambda answer: self.__prepareInstantRecording(request, answer),
+			MessageBox, language.get(lang, "273"), type=MessageBox.TYPE_YESNO, default=False)
+
+	def __prepareInstantRecording(self, request, answer):
+		if self.pendingInstantRecording is not request:
+			return
+		if not answer:
+			self.pendingInstantRecording = None
+			return
+		current = self.session.nav.getCurrentlyPlayingServiceOrGroup()
+		try:
+			occupied = not allowsMultipleRecordings() and self.__otherSubscriptionRecording() is not None
+		except (OSError, ValueError):
+			self.pendingInstantRecording = None
+			self.__instantRecordingError("cannot identify existing recording")
+			return
+		if current is None or current.toString() != request[0] or occupied:
+			self.pendingInstantRecording = None
+			self.__instantRecordingError("service or recording changed during confirmation", "276")
+			return
+		self.Timer.stop()
 		self.pendingPlayback = None
 		self.playerExitTimer.stop()
 		self.resumePlaybackTimer.stop()
-		if (self.playerStopRequested and self.container.running()
-				and ref.type == 4097 and ref.getPath().lower().startswith(("http://", "https://"))):
+		self.session.nav.stopService()
+		self.__stopPlayer()
+		self.instantRecordingDeadline = time() + 10
+		self.instantRecordingTimer.start(100, True)
+
+	def __startInstantRecording(self):
+		request = self.pendingInstantRecording
+		if request is None:
+			return
+		if self.container.running():
+			if time() < self.instantRecordingDeadline:
+				self.instantRecordingTimer.start(100, True)
+				return
+			self.pendingInstantRecording = None
+			self.__instantRecordingError("player exit timed out; recording cancelled", "269")
+			return
+		try:
+			occupied = not allowsMultipleRecordings() and self.__otherSubscriptionRecording() is not None
+		except (OSError, ValueError):
+			self.pendingInstantRecording = None
+			self.__instantRecordingError("cannot identify existing recording")
+			return
+		if occupied:
+			self.pendingInstantRecording = None
+			self.__instantRecordingError("another recording started during handover")
+			return
+		_logical, recordRef, startRecording = request
+		self.pendingInstantRecording = None
+		self.instantRecording = startRecording(recordRef)
+		if self.instantRecording is None:
+			self.__instantRecordingError("recording was not accepted")
+		elif allowsMultipleRecordings():
+			self.instantRecording = None
+
+	def __deferPlayback(self, navigation, ref, event, infoBar):
+		self.blockedPlayback = None
+		self.blockedPlaybackTimer.stop()
+		if self.pendingInstantRecording is not None:
+			self.pendingInstantRecording = None
+			self.instantRecordingTimer.stop()
+			self.__instantRecordingError("channel changed during handover", "276")
+		if self.__instantRecordingBusy():
+			try:
+				sameHost = (urlsplit(ref.getPath()).hostname == self.instantRecordingHost
+					or self.__recordingDetails(ref) is not None)
+			except (OSError, ValueError):
+				print("[IPToSAT] invalid playback URL while instant recording is active")
+				sameHost = True
+			if ref.toString() in self.instantRecordingRefs or sameHost:
+				Toast.instance.showToast(language.get(lang, "275"), Toast.TYPE_INFO, 10)
+				self.blockedPlayback = (navigation.originalPlayingServiceReference, navigation.getCurrentlyPlayingServiceReference())
+				self.blockedPlaybackTimer.start(0, True)
+				return ref, True
+		self.pendingPlayback = None
+		self.playerExitTimer.stop()
+		self.resumePlaybackTimer.stop()
+		if self.container.running() and (ref.type == 4097 or ref.getPath().startswith("/")):
 			self.pendingPlayback = (navigation.originalPlayingServiceReference, navigation.currentlyPlayingServiceReference)
 			self.playerExitTimer.start(10000, True)
-			print("[IPToSAT] waiting for player exit before starting IPTV")
+			self.__stopPlayer()
+			print("[IPToSAT] waiting for player exit before starting native playback")
 			return ref, True
 		return ref
 
-	def __pendingPlaybackIsCurrent(self):
-		if self.pendingPlayback is None:
+	def __pendingPlaybackIsCurrent(self, pendingPlayback=None):
+		if pendingPlayback is None:
+			pendingPlayback = self.pendingPlayback
+		if pendingPlayback is None:
 			return False
-		logical, service = self.pendingPlayback
+		logical, service = pendingPlayback
 		navigation = self.session.nav
 		return (navigation.originalPlayingServiceReference == logical
 			and navigation.getCurrentlyPlayingServiceReference() == service
 			and navigation.getCurrentService() is None)
+
+	def __clearBlockedPlayback(self):
+		if self.blockedPlayback is not None and self.__pendingPlaybackIsCurrent(self.blockedPlayback):
+			# Navigation finishes updating its logical service after the extension returns.
+			self.session.nav.stopService()
+		self.blockedPlayback = None
 
 	def __resumePlayback(self):
 		if not self.__pendingPlaybackIsCurrent():
@@ -2246,12 +2538,12 @@ class IPToSAT(Screen):
 			return
 		logical, _service = self.pendingPlayback
 		self.pendingPlayback = None
-		print("[IPToSAT] player exited; resuming IPTV")
+		print("[IPToSAT] player exited; resuming native playback")
 		self.session.nav.playService(logical, checkParentalControl=False, forceRestart=True)
 
 	def __playerExitTimeout(self):
 		if self.__pendingPlaybackIsCurrent():
-			print("[IPToSAT] player did not exit; IPTV start cancelled")
+			print("[IPToSAT] player did not exit; native playback start cancelled")
 			self.pendingPlayback = None
 			self.session.nav.stopService()
 			Toast.instance.showToast(language.get(lang, "269"), Toast.TYPE_ERROR, 10)
@@ -2303,6 +2595,8 @@ class IPToSAT(Screen):
 				self.__InfoallowsMultipleRecordingsFBC()
 
 	def get_channel(self):
+		if self.__instantRecordingBusy():
+			return
 		try:
 			if not getChannelOnFallbackTuner():
 				if isPluginInstalled("FastChannelChange"):

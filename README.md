@@ -13,6 +13,70 @@ depende del proveedor. Si falla, se avisa y se conserva la búsqueda anterior en
 la categoría seleccionada; si no hay coincidencias se muestra su lista completa.
 La tecla 2 sigue abriendo la categoría completa sin buscar.
 
+## Grabación IPTV desde un canal enlazado
+
+Con la versión compatible de Enigma2, REC sobre un DVB enlazado ofrece una
+grabación IPTV. Instale ambas versiones y reinicie Enigma2. Confirme el
+aviso: IPToSAT detiene el visionado, espera la salida del reproductor externo
+(hasta diez segundos) y entrega la URL HTTP/HTTPS al grabador nativo ServiceMP3.
+No se captura la salida de exteplayer3 ni se graba la señal DVB. Se conservan
+el nombre, la descripción, el evento y los identificadores EPG del canal.
+ServiceApp con reemplazo activo y ServiceHisilicon no se admiten.
+
+El traspaso libera la conexión de reproducción antes de solicitar la de
+grabación. Con una sola conexión, se protege la grabación: IPToSAT no arranca
+su player y bloquea el visionado de los DVB enlazados y de streams identificados
+como parte de la suscripción. Puede seleccionar un canal DVB libre sin
+interrumpirla. Una grabación DVB ajena a la suscripción no impide iniciar esta.
+El límite de una conexión no se impone cuando los datos de suscripción indican
+que admite varias; no se calcula un cupo exacto para suscripciones múltiples.
+No se garantiza que un proveedor libere inmediatamente su conexión ni que su
+formato sea grabable por el backend nativo.
+
+También se pueden guardar temporizadores locales desde TimerEntry o la EPG
+para los DVB enlazados. El temporizador conserva la referencia DVB, su EPG y
+los datos del programa; al preparar cada grabación se resuelve la URL vigente.
+La comprobación de conflictos simula la referencia IPTV sin abrir el stream.
+Los temporizadores IPTV de la suscripción reciben la misma protección de una
+conexión. Los DVB no enlazados y los temporizadores de solo zap no se convierten.
+La conversión de DVB enlazado a IPTV no se admite en temporizadores remotos.
+
+Con una conexión, la grabación programada tiene prioridad sobre el visionado:
+se detiene automáticamente el player al preparar el temporizador, sin pedir
+confirmación, también en standby. Si está viendo un DVB libre no se detiene.
+La preparación puede comenzar antes de la hora nominal de inicio, según el
+margen habitual de Enigma2. Si ya hay otra grabación de esa suscripción, se
+conserva la existente y se omite la nueva con aviso y registro. Los temporizadores
+consecutivos esperan a que se libere la conexión anterior. En modo
+«zap + grabación» con una conexión se prioriza grabar, sin iniciar el visionado
+ni despertar el receptor para verlo.
+
+La duración, la hora de fin y la parada se gestionan desde el menú REC habitual.
+Al acabar, cancelar o fallar no se reanuda el visionado automáticamente:
+seleccione de nuevo un canal. Si el proceso externo no termina, no se abre
+la conexión de grabación ni se intenta grabar DVB como alternativa.
+Para verificar la grabación en el receptor, grabe un minuto y compruebe
+que el archivo contiene audio y vídeo reproducibles, no solo que aparece el
+indicador REC. La grabación inmediata ya se ha comprobado en receptor con audio
+y vídeo; la extensión a temporizadores requiere comprobar también un inicio
+programado despierto y otro en standby.
+
+Al pasar del reproductor externo a ServiceMP3 o a un archivo local, el plugin
+solicita su cierre normal y espera su salida real antes de iniciar la nueva
+reproducción. Esto incluye los streams ServiceMP3, las grabaciones `.stream`
+y los archivos `.ts`/`.trp` del backend DVB, también los `.ts` cifrados.
+No se retrasa el zap a DVB en directo. Así se evita que el cierre tardío del
+player interfiera con los decodificadores de la nueva reproducción.
+Si no termina en diez segundos, se cancela ese inicio y se avisa; si cambia
+de servicio, no se reanuda el archivo anterior. Con ambas versiones
+actualizadas, MoviePlayer ya no necesita forzar el cierre del player.
+
+Las pruebas de traspaso pueden ejecutarse sin receptor con
+`python -B -m unittest discover -s tests -p test_instant_recording.py -v`.
+Comprueban la espera de salida, cancelaciones, errores, temporizadores,
+prioridades y protección de la suscripción con dobles del reproductor y de
+Navigation, sin abrir conexiones.
+
 ## Selección de categorías
 
 En los ajustes, elija directo, VOD, series o «Mis categorías» y abra la
