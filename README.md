@@ -135,6 +135,10 @@ antigua. Las marcas para carátulas VOD se gestionan por separado.
 
 ## Carátulas VOD con XtraEvent
 
+En OpenSPA, la opción de marcar bouquets VOD está oculta mientras no exista
+una integración compatible con su versión de XtraEvent. Las marcas guardadas
+no se eliminan.
+
 Instale las versiones compatibles de IPToSAT y XtraEvent y reinicie Enigma2.
 En IPToSAT, abra «Marcar bouquets de películas VOD» y marque con OK solo las
 categorías que contienen películas. Salga y actualice los bouquets para guardar

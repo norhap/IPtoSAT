@@ -1149,7 +1149,7 @@ class IPToSATSetup(Screen, ConfigListScreen):
 			else:
 				self.list.append(getConfigListEntry(typeselectcategorie(),
 					config.plugins.IPToSAT.categories, language.get(lang, "246")))
-				if fileContains(CONFIG_PATH_CATEGORIES, ":") or exists(SELECTION_FILE):
+				if BoxInfo.getItem("distro") != "openspa" and (fileContains(CONFIG_PATH_CATEGORIES, ":") or exists(SELECTION_FILE)):
 					self.list.append(getConfigListEntry(language.get(lang, "241"),
 						config.plugins.IPToSAT.vodcategories, language.get(lang, "242")))
 				if fileContains(BOUQUETS_TV, "iptosat_norhap"):
