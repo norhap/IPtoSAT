@@ -1,6 +1,39 @@
 # IPtoSAT
 ENIGMA2 PLUGIN IPtoSAT
 
+## Cambio de suscripción
+
+En la pantalla de asignación, PLAY muestra la ayuda: VOLUMEN + alterna las
+dos suscripciones usando los archivos de `AlternateList`, y VOLUMEN −
+sustituye la suscripción activa con los de `ChangeSuscriptionList`, previa
+confirmación. La otra suscripción se conserva. Si no se aporta un
+`iptosat.json`, la suscripción nueva comienza sin canales asignados.
+
+Al alternar se restauran las asignaciones, el tipo de categorías y sus
+selecciones correspondientes. Los bouquets generados para cada suscripción
+se mantienen disponibles al importar la otra; el cambio no inicia una
+importación automáticamente. Los bouquets anteriores al cambio se conservan
+sin atribuirlos automáticamente a ninguna suscripción.
+
+La opción de eliminar previamente los bouquets de IPtoSAT elimina los de ambas
+suscripciones antes de la importación manual o programada y genera los de la
+suscripción activa. Déjela desactivada para conservarlos. Elegir «ninguna»
+como tipo de categorías también elimina los bouquets IPtoSAT Norhap de ambas
+suscripciones. Los demás bouquets y archivos se conservan.
+
+Si falla el borrado o la generación, se intenta restaurar los bouquets y su
+índice. Si falla la restauración, conserve el directorio
+`.iptosat-bouquets-*` indicado en el registro: contiene datos privados. Un
+corte de energía durante la operación requiere recuperar esos archivos antes
+de reintentar.
+
+El cambio se bloquea durante una grabación o actualización de bouquets. Si
+los archivos son inválidos o el estado es ambiguo, se avisa sin reemplazarlos.
+Ante un error de escritura se intenta restaurar los originales. Si tampoco es
+posible, conserve los archivos `.iptosat-swap-*` y consulte `/tmp/IPToSAT.log`;
+contienen datos privados y pueden ser necesarios para recuperarlos. Un corte de
+energía durante la operación requiere revisar esos archivos antes de reintentar.
+
 ## Asignación de canales
 
 Al abrir una categoría de la suscripción, se buscan primero nombres equivalentes

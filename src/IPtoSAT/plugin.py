@@ -26,7 +26,7 @@ from Tools.Directories import SCOPE_CONFIG, SCOPE_PLUGINS, fileContains, fileExi
 from Tools.StbHardware import getFPWasTimerWakeup
 from Tools.Notifications import AddPopup
 from Plugins.Plugin import PluginDescriptor
-from Components.config import config, getConfigListEntry, ConfigClock, ConfigSelection, ConfigYesNo, ConfigText, ConfigSubsection, ConfigEnableDisable, ConfigSubDict
+from Components.config import config, configfile, getConfigListEntry, ConfigClock, ConfigSelection, ConfigYesNo, ConfigText, ConfigSubsection, ConfigEnableDisable, ConfigSubDict
 from Components.ActionMap import ActionMap
 from Components.ServiceEventTracker import ServiceEventTracker
 from Components.ConfigList import ConfigListScreen
@@ -43,8 +43,8 @@ from Screens.ChoiceBox import ChoiceBox
 from Screens.Standby import TryQuitMainloop
 from Screens.Toast import Toast
 from .epgchannels import ensureSportsEPGChannels, updateEPGChannelIds
-from . import atresmedia, tdtchannels
-from .vodposters import MARKED_CATEGORIES, POSTER_INDEX, image_url, marked_categories, read_json, save_json, service_key
+from . import atresmedia, tdtchannels, subscriptions, bouquetfiles
+from .vodposters import MARKED_CATEGORIES, POSTER_INDEX, image_url, marked_categories, read_json, save_json, save_subscription_posters, service_key
 from .categories import SELECTION_FILE, category_map, category_matchers, current_provider, entries, excluded_bouquets, fetch_catalog, match_category, read_selections, remove_excluded_entries, save_provider
 import NavigationInstance
 
@@ -116,6 +116,7 @@ TIMER_ERROR = ""
 USER_LIST_CATEGORIE_CHOSEN = ""
 USER_EDIT_CATEGORIE = ""
 CONFIG_PATH = resolveFilename(SCOPE_CONFIG, "iptosat.conf")
+SUBSCRIPTION_STATE = resolveFilename(SCOPE_CONFIG, "iptosat_subscription_state.json")
 SOURCE_PATH = resolveFilename(SCOPE_PLUGINS, "Extensions/IPToSAT")
 VERSION_PATH = resolveFilename(SCOPE_PLUGINS, "Extensions/IPToSAT/version")
 IPToSAT_EPG_PATH = resolveFilename(SCOPE_CONFIG, "userbouquet.iptosat_epg.tv")
@@ -660,7 +661,18 @@ def orderChannels(channels_list):
 	return ordered_channels
 
 
-def buildBouquetsFromM3U(input_file):
+def subscriptionBouquetPath():
+	return join(ENIGMA2_PATH, "userbouquet." + subscriptions.bouquet_name(CONFIG_PATH, SUBSCRIPTION_STATE) + ".tv")
+
+
+def buildBouquetsWithCleanup(input_file, deletecategories):
+	if deletecategories:
+		return bouquetfiles.with_iptosat_cleanup(
+			ENIGMA2_PATH, BOUQUETS_TV, lambda: buildBouquetsFromM3U(input_file, require_channels=True))
+	return buildBouquetsFromM3U(input_file)
+
+
+def buildBouquetsFromM3U(input_file, require_channels=False):
 	if not exists(input_file) or not exists(REFERENCES_FILE):
 		return False
 	epg_channels_path = FOLDER_EPGIMPORT + "iptosat.channels.xml"
@@ -679,6 +691,8 @@ def buildBouquetsFromM3U(input_file):
 	satellite_reference = loadSatelliteReference(REFERENCES_FILE)
 	movistar_reference_index = buildMovistarReferenceIndex(satellite_reference)
 	favorite_name = splitext(basename(input_file))[0]
+	if favorite_name == "iptosat_norhap":
+		favorite_name = subscriptions.bouquet_name(CONFIG_PATH, SUBSCRIPTION_STATE)
 	output_file = join(ENIGMA2_PATH, "userbouquet." + favorite_name + ".tv")
 	with open(output_file, "w") as enigma2_file:
 		if exists("/etc/enigma2/settings"):
@@ -867,6 +881,8 @@ def buildBouquetsFromM3U(input_file):
 						channels.append((order, channel_reference, stream_iptv, channel_name))
 					elif skip_channel:
 						skip_channel = False
+		if require_channels and not channels:
+			raise ValueError("The M3U contains no usable channels")
 		ordered_channels = []
 		unordered_channels = []
 		for channel in channels:
@@ -900,7 +916,10 @@ def buildBouquetsFromM3U(input_file):
 				addBouquetsTVEntry(categorie_favorite_name)
 				addBouquetsTVEntry(favorite_name)
 	if vod_categories or exists(POSTER_INDEX):
-		save_json(POSTER_INDEX, vod_posters)
+		if exists(SUBSCRIPTION_STATE):
+			save_subscription_posters(POSTER_INDEX, subscriptions.provider_id(CONFIG_PATH), vod_posters)
+		else:
+			save_json(POSTER_INDEX, vod_posters)
 	if selection is not None:
 		remove_excluded_entries(BOUQUETS_TV, favorite_name, excluded_bouquets(selection, "all"))
 	return True
@@ -978,7 +997,7 @@ def getUserDataSuscription():
 			port = parsed_host[1]
 			host = parsed_host[0]
 		else:
-			port = config.plugins.IPToSAT.serverport.value if getattr(config.plugins.IPToSAT.serverport, 'value', None) else '80'
+			port = '443' if host.startswith('https://') else '80'
 		if '://' not in host:
 			host = 'http://' + host if 'https' not in host else 'https://' + host.replace('https://', '', 1)
 		user = values.get('User', '')
@@ -1261,11 +1280,17 @@ class IPToSATSetup(Screen, ConfigListScreen):
 			self.createSetup()
 
 	def keySave(self):
-		if self.typecategories != config.plugins.IPToSAT.typecategories.value and categoriesUpdateInProgress():
+		if (self.typecategories != config.plugins.IPToSAT.typecategories.value or
+				config.plugins.IPToSAT.typecategories.value == "none") and categoriesUpdateInProgress():
 			self.session.open(MessageBox, language.get(lang, "250"), MessageBox.TYPE_INFO)
 			return
 		if config.plugins.IPToSAT.typecategories.value == "none":
-			self.deleteBouquetsNorhap()
+			try:
+				self.deleteBouquetsNorhap()
+			except (OSError, ValueError, RuntimeError) as err:
+				log("Bouquet deletion failed: " + str(err))
+				self.session.open(MessageBox, language.get(lang, "284"), MessageBox.TYPE_ERROR)
+				return
 		if self.timerupdatebouquets != tuple(config.plugins.IPToSAT.timebouquets.value):
 			if exists(str(CATEGORIES_TIMER_ERROR)):
 				remove(CATEGORIES_TIMER_ERROR)
@@ -1460,20 +1485,8 @@ class IPToSATSetup(Screen, ConfigListScreen):
 				self["key_yellow"] = StaticText("" if checkZerotierMember() else language.get(lang, "189"))  # noqa: F821
 
 	def deleteBouquetsNorhap(self):
-		with open(CONFIG_PATH_CATEGORIES, 'w') as fw:
-			fw.write("")
-		with open(WILD_CARD_ALL_CATEGORIES, 'w') as fw:
-			fw.write("")
-		bouquets_iptosat_norhap = [x for x in listdir(ENIGMA2_PATH) if "iptosat_norhap" in x]
-		if bouquets_iptosat_norhap:
-			with open(BOUQUETS_TV, "r") as fr:
-				bouquetread = fr.readlines()
-			with open(BOUQUETS_TV, "w") as bouquetswrite:
-				bouquetswrite.writelines(line for line in bouquetread if "iptosat_norhap" not in line)
-			for bouquet in bouquets_iptosat_norhap:
-				enigma2files = join(ENIGMA2_PATH, bouquet)
-				if enigma2files:
-					remove(enigma2files)
+		bouquetfiles.with_iptosat_cleanup(ENIGMA2_PATH, BOUQUETS_TV,
+			lambda: subscriptions.apply_changes({CONFIG_PATH_CATEGORIES: b"", WILD_CARD_ALL_CATEGORIES: b""}))
 		eConsoleAppContainer().execute('sleep 3 ; wget -qO - http://127.0.0.1/web/servicelistreload?mode=2')
 
 
@@ -1590,7 +1603,8 @@ class TimerUpdateCategories:
 		now = int(time())
 		self.trackUpdateWakeup(wake, now, Standby.inStandby)
 		self.updating = True
-		bouquet_update = getmtime(str(BOUQUET_IPTV_NORHAP)) if exists(str(BOUQUET_IPTV_NORHAP)) else None
+		bouquet_path = subscriptionBouquetPath()
+		bouquet_update = getmtime(bouquet_path) if exists(bouquet_path) else None
 		self.Console = Console()
 		self.m3ufile = join(ENIGMA2_PATH, "iptosat_norhap.m3u")
 		m3u = ""
@@ -1678,15 +1692,6 @@ class TimerUpdateCategories:
 	def _prepareDownloadedM3U(self, m3u, deletecategories, storagefile):
 		if not categoriesAvailable():
 			raise ValueError("No categories available")
-		if deletecategories:
-			bouquets_iptosat_norhap = [x for x in listdir(ENIGMA2_PATH) if "iptosat_norhap" in x]
-			if bouquets_iptosat_norhap:
-				with open(BOUQUETS_TV, "r") as fr:
-					bouquetread = fr.readlines()
-				with open(BOUQUETS_TV, "w") as bouquetswrite:
-					bouquetswrite.writelines(line for line in bouquetread if "iptosat_norhap" not in line)
-				for bouquet in bouquets_iptosat_norhap:
-					remove(join(ENIGMA2_PATH, bouquet))
 		with open(str(self.m3ufile), "wb") as m3ufile:
 			m3ufile.write(m3u)
 		with open(str(self.m3ufile), "r") as m3uread:
@@ -1700,12 +1705,13 @@ class TimerUpdateCategories:
 				m3uw.write(line)
 		if storagefile:
 			copy(self.m3ufile, storagefile)
-		return True
+		return deletecategories
 
 	def _downloadPrepared(self, result):
-		if exists(str(BOUQUET_IPTV_NORHAP) + ".del"):
-			move(str(BOUQUET_IPTV_NORHAP) + ".del", str(BOUQUET_IPTV_NORHAP))
-		deferToThread(buildBouquetsFromM3U, str(self.m3ufile)).addCallbacks(
+		bouquet_path = subscriptionBouquetPath()
+		if not result and exists(bouquet_path + ".del"):
+			move(bouquet_path + ".del", bouquet_path)
+		deferToThread(buildBouquetsWithCleanup, str(self.m3ufile), result).addCallbacks(
 			self._bouquetsBuilt,
 			self._bouquetBuildFailed,
 			callbackArgs=(result,))
@@ -1765,7 +1771,8 @@ class TimerUpdateCategories:
 	def userbouquetCategoriesUpdated(self, result=None, retVal=None, extra_args=None):
 		global bouquet_update  # noqa: F824
 		self.updating = False
-		bouquet_updated = getmtime(str(BOUQUET_IPTV_NORHAP)) if exists(str(BOUQUET_IPTV_NORHAP)) else None
+		bouquet_path = subscriptionBouquetPath()
+		bouquet_updated = getmtime(bouquet_path) if exists(bouquet_path) else None
 		if bouquet_updated is not None:
 			hours = f" {datetime.fromtimestamp(bouquet_updated).hour}:" if datetime.fromtimestamp(bouquet_updated).hour >= 10 else f" 0{datetime.fromtimestamp(bouquet_updated).hour}:"
 			minutes = f"{datetime.fromtimestamp(bouquet_updated).minute}" if datetime.fromtimestamp(bouquet_updated).minute >= 10 else f"0{datetime.fromtimestamp(bouquet_updated).minute}"
@@ -1773,7 +1780,7 @@ class TimerUpdateCategories:
 				with open(CATEGORIES_TIMER_OK, "w") as fw:
 					now = datetime.now().strftime("%A %-d %B") + " " + language.get(lang, "170") + hours + minutes
 					fw.write(now)
-			elif not bouquet_update and exists(str(BOUQUET_IPTV_NORHAP)):
+			elif not bouquet_update and exists(bouquet_path):
 				with open(CATEGORIES_TIMER_OK, "w") as fw:
 					now = datetime.now().strftime("%A %-d %B") + " " + language.get(lang, "170") + hours + minutes
 					fw.write(now)
@@ -1929,7 +1936,8 @@ class TimerUpdateCategories:
 		self.stopWakeupTracking()
 		self.updating = False
 		global bouquet_update  # noqa: F824
-		bouquet_updated = getmtime(str(BOUQUET_IPTV_NORHAP)) if exists(str(BOUQUET_IPTV_NORHAP)) else None
+		bouquet_path = subscriptionBouquetPath()
+		bouquet_updated = getmtime(bouquet_path) if exists(bouquet_path) else None
 		if bouquet_updated is not None:
 			hours = f" {datetime.fromtimestamp(bouquet_updated).hour}:" if datetime.fromtimestamp(bouquet_updated).hour >= 10 else f" 0{datetime.fromtimestamp(bouquet_updated).hour}:"
 			minutes = f"{datetime.fromtimestamp(bouquet_updated).minute}" if datetime.fromtimestamp(bouquet_updated).minute >= 10 else f"0{datetime.fromtimestamp(bouquet_updated).minute}"
@@ -1937,7 +1945,7 @@ class TimerUpdateCategories:
 				with open(CATEGORIES_TIMER_OK, "w") as fw:
 					now = datetime.now().strftime("%A %-d %B") + " " + language.get(lang, "170") + hours + minutes
 					fw.write(now)
-			elif not bouquet_update and exists(str(BOUQUET_IPTV_NORHAP)):
+			elif not bouquet_update and exists(bouquet_path):
 				with open(CATEGORIES_TIMER_OK, "w") as fw:
 					now = datetime.now().strftime("%A %-d %B") + " " + language.get(lang, "170") + hours + minutes
 					fw.write(now)
@@ -2731,15 +2739,6 @@ class ManualM3UUpdate:
 			raise ValueError("The M3U download was empty")
 		if not categoriesAvailable():
 			raise ValueError("No categories available")
-		if deletecategories:
-			bouquets = [name for name in listdir(ENIGMA2_PATH) if "iptosat_norhap" in name]
-			if bouquets:
-				with open(BOUQUETS_TV, "r") as bouquetread:
-					lines = bouquetread.readlines()
-				with open(BOUQUETS_TV, "w") as bouquetwrite:
-					bouquetwrite.writelines(line for line in lines if "iptosat_norhap" not in line)
-				for bouquet in bouquets:
-					remove(join(ENIGMA2_PATH, bouquet))
 		with open(m3ufile, "wb") as m3uwrite:
 			m3uwrite.write(m3u)
 		with open(m3ufile, "r") as m3uread:
@@ -2753,10 +2752,10 @@ class ManualM3UUpdate:
 				m3uwrite.write(line)
 		if m3ustoragefile:
 			copy(m3ufile, m3ustoragefile)
-		return True
+		return deletecategories
 
 	def _downloadReady(self, result):
-		return deferToThread(buildBouquetsFromM3U, str(self.m3ufile)).addCallback(
+		return deferToThread(buildBouquetsWithCleanup, str(self.m3ufile), result).addCallback(
 			self._bouquetsBuilt, result)
 
 	def _bouquetsBuilt(self, build_result, download_result):
@@ -2857,10 +2856,11 @@ class ManualM3UUpdate:
 			log(err)
 
 	def _writeBouquetUpdateStatus(self):
-		bouquet_updated = getmtime(str(BOUQUET_IPTV_NORHAP)) if exists(str(BOUQUET_IPTV_NORHAP)) else None
+		bouquet_path = subscriptionBouquetPath()
+		bouquet_updated = getmtime(bouquet_path) if exists(bouquet_path) else None
 		if bouquet_updated is not None and (
 				(self.bouquet_update and int(self.bouquet_update) != int(bouquet_updated)) or
-				(not self.bouquet_update and exists(str(BOUQUET_IPTV_NORHAP)))):
+				(not self.bouquet_update and exists(bouquet_path))):
 			hours = datetime.fromtimestamp(bouquet_updated).strftime("%H:%M")
 			with open(CATEGORIES_TIMER_OK, "w") as statusfile:
 				statusfile.write(
@@ -3008,6 +3008,7 @@ class AssignService(ChannelSelectionBase):
 		ChannelSelectionBase.__init__(self, session)
 		self._screen_closed = False
 		self._api_request_id = 0
+		self._subscription_request_id = 0
 		self.onClose.append(self._markScreenClosed)
 		self.bouquet_mark_edit = 0
 		self.secondSuscription = False
@@ -3078,7 +3079,7 @@ class AssignService(ChannelSelectionBase):
 		}, -2)
 		self.errortimer = eTimer()
 		if not fileContains(CONFIG_PATH, "pass") and not fileContains(CONFIG_PATH, "domain"):
-			self["key_yellow"].setText(language.get(lang, "185" if exists(BOUQUET_IPTV_NORHAP) else "32"))
+			self["key_yellow"].setText(language.get(lang, "185" if exists(subscriptionBouquetPath()) else "32"))
 		if self.backupChannelsListStorage:
 			self["key_rec"].setText("REC")
 		try:
@@ -3333,14 +3334,13 @@ class AssignService(ChannelSelectionBase):
 		if fileExists(CONFIG_PATH):
 			try:
 				if config.plugins.IPToSAT.domain.value != config.plugins.IPToSAT.domain.default:
-					with open(CONFIG_PATH, "r") as fr:
-						xtream = fr.read()
-						self.host = xtream.split()[1].split('Host=')[1]
-						self.user = xtream.split()[2].split('User=')[1]
-						self.password = xtream.split()[3].split('Pass=')[1]
-						self.url = '{}/player_api.php?username={}&password={}'.format(self.host, self.user, self.password)
-						self.getCategories(self.url)
-						self.getUserSuscription(self.url)
+					xtream = subscriptions.read_config(CONFIG_PATH)
+					self.host = xtream["Host"]
+					self.user = xtream["User"]
+					self.password = xtream["Pass"]
+					self.url = '{}/player_api.php?username={}&password={}'.format(self.host, self.user, self.password)
+					self.getCategories(self.url)
+					self.getUserSuscription(self.url)
 				else:
 					self.error(error=True)
 			except Exception:
@@ -3686,7 +3686,8 @@ class AssignService(ChannelSelectionBase):
 					if manual_m3u_job is not None or (timerupdatecategories is not None and timerupdatecategories.updating):
 						log("Bouquet update already in progress")
 						return
-					bouquet_update = getmtime(str(BOUQUET_IPTV_NORHAP)) if exists(str(BOUQUET_IPTV_NORHAP)) else None
+					bouquet_path = subscriptionBouquetPath()
+					bouquet_update = getmtime(bouquet_path) if exists(bouquet_path) else None
 					if exists(str(CATEGORIES_TIMER_ERROR)):
 						remove(CATEGORIES_TIMER_ERROR)
 					if exists(str(CATEGORIES_TIMER_OK)):
@@ -3727,7 +3728,7 @@ class AssignService(ChannelSelectionBase):
 			self.session.open(MessageBox, language.get(lang, "33"), MessageBox.TYPE_ERROR, default=False)
 
 	def setEPGChannel(self):
-		bouquetname = BOUQUET_IPTV_NORHAP
+		bouquetname = subscriptionBouquetPath()
 		if not exists(str(bouquetname)):
 			self.createBouquetIPTV()
 			return
@@ -4084,7 +4085,7 @@ class AssignService(ChannelSelectionBase):
 					self.addEPGChannel(epg_channel_name, sref)
 			if fileContains(IPToSAT_EPG_PATH, epg_channel_name) and fileContains(IPToSAT_EPG_PATH, sref) or fileContains(IPToSAT_EPG_PATH, sref):
 				self.session.open(MessageBox, language.get(lang, "24") + epg_channel_name + "\n\n" + language.get(lang, "94") + "\n\n" + FILE_IPToSAT_EPG.replace("userbouquet.", "").replace(".tv", "").upper(), MessageBox.TYPE_INFO, simple=True)
-			if exists(BOUQUET_IPTV_NORHAP) and not fileContains(CONFIG_PATH, "pass") and fileContains(IPToSAT_EPG_PATH, "#SERVICE"):
+			if exists(subscriptionBouquetPath()) and not fileContains(CONFIG_PATH, "pass") and fileContains(IPToSAT_EPG_PATH, "#SERVICE"):
 				if not fileContains(IPToSAT_EPG_PATH, epg_channel_name) and not fileContains(IPToSAT_EPG_PATH, sref) and bouquetname:
 					self['managerlistchannels'].show()
 					text = language.get(lang, "153" if "%3a//" in self.getCurrentSelection().toString() else "83")
@@ -4139,210 +4140,104 @@ class AssignService(ChannelSelectionBase):
 		if self.storage:
 			self["helpbouquetepg"].hide()
 			try:
-				currentservice = self.session.nav.getCurrentlyPlayingServiceReference().toString()
-				if not exists(str(self.alternatefolder)):
-					makedirs(self.alternatefolder)
-				if BoxInfo.getItem("distro") in ("norhap", "openspa"):
-					if not exists(str(ENIGMA2_PATH_LISTS + "iptosatjsoncard")) and exists(str(OSCAM_SERVER)) and exists(str(ENIGMA2_PATH_LISTS + "iptosatjsonall")):
-						self.session.open(MessageBox, language.get(lang, "55"), MessageBox.TYPE_INFO, simple=True)
-						return
-					else:
-						if not exists(str(self.iptosatconfalternate)) and not exists(str(self.iptosatlist1conf)) and not exists(str(self.iptosatlist2conf)):
-							self.session.open(MessageBox, language.get(lang, "40") + "\n\n" + self.alternatefolder + "/" + "\n\n" + language.get(lang, "206"), MessageBox.TYPE_INFO)
-							return
-						elif self.session.nav.getRecordings():
-							self.session.open(MessageBox, language.get(lang, "208"), MessageBox.TYPE_INFO, simple=True)
-							return
-						if "http" not in currentservice and config.servicelist.startupservice.value:
-							self.session.nav.stopService()
-				else:
-					if not exists(str(self.iptosatconfalternate)) and not exists(str(self.iptosatlist1conf)) and not exists(str(self.iptosatlist2conf)):
-						self.session.open(MessageBox, language.get(lang, "40") + "\n\n" + self.alternatefolder + "/" + "\n\n" + language.get(lang, "206"), MessageBox.TYPE_INFO)
-						return
-					elif self.session.nav.getRecordings():
-						self.session.open(MessageBox, language.get(lang, "208"), MessageBox.TYPE_INFO, simple=True)
-						return
-					if "http" not in currentservice and config.servicelist.startupservice.value:
-						self.session.nav.stopService()
-				if config.plugins.IPToSAT.usercategories.value:
-					config.plugins.IPToSAT.usercategories.value = False
-					config.plugins.IPToSAT.usercategories.save()
-				if config.plugins.IPToSAT.typecategories.value == "all" and not exists(SELECTION_FILE):
-					if exists(str(ALL_CATEGORIES)):
-						remove(ALL_CATEGORIES)
-					if exists(str(WILD_CARD_ALL_CATEGORIES)):
-						remove(WILD_CARD_ALL_CATEGORIES)
-					if exists(str(WILD_CARD_CATYOURLIST)):
-						remove(WILD_CARD_CATYOURLIST)
-					if exists(str(CONFIG_PATH_CATEGORIES)) and not exists(str(self.categoriesallwildcard)) and not exists(str(self.categoriesallwildcardchanged)):
-						move(CONFIG_PATH_CATEGORIES, self.categoriesallwildcard)
-						with open(CONFIG_PATH_CATEGORIES, 'w') as f:
-							f.write("null")
-					elif exists(str(CONFIG_PATH_CATEGORIES)) and not exists(str(self.categoriesallwildcardchanged)):
-						move(CONFIG_PATH_CATEGORIES, self.categoriesall)
-						move(self.categoriesallwildcard, CONFIG_PATH_CATEGORIES)
-					if exists(str(CONFIG_PATH_CATEGORIES)) and exists(str(self.categoriesall)) and not exists(str(self.categoriesallwildcardchanged)):
-						move(self.categoriesall, self.categoriesallwildcard)
-					if exists(str(self.categoriesallwildcardchanged)):
-						move(self.categoriesallwildcardchanged, CONFIG_PATH_CATEGORIES)
-				if exists(str(self.iptosatconfalternate)):
-					if exists(str(self.iptosatlist2conf)) or exists(str(self.iptosatlist1conf)):
-						remove(self.iptosatconfalternate)
-				if exists(str(self.iptosatjsonalternate)):
-					if exists(str(self.iptosatlist2json)) or exists(str(self.iptosatlist1json)):
-						remove(self.iptosatjsonalternate)
-				if not exists(str(self.iptosatconfalternate)) and not exists(str(self.iptosatlist1conf)) and not exists(str(self.iptosatlist2conf)):
+				if not self.subscriptionChangeAllowed():
+					return
+				makedirs(self.alternatefolder, exist_ok=True)
+				if not any(exists(path) for path in (self.iptosatconfalternate, self.iptosatlist1conf, self.iptosatlist2conf)):
 					self.session.open(MessageBox, language.get(lang, "40") + "\n\n" + self.alternatefolder + "/" + "\n\n" + language.get(lang, "206"), MessageBox.TYPE_INFO)
 					return
-				if not exists(str(self.iptosatjsonalternate)) and not exists(str(self.iptosatlist1conf)) and not exists(str(self.iptosatlist2conf)):
-					with open(str(self.iptosatjsonalternate), 'w') as fw:
-						fw.write("{" + "\n" + '	"playlist": []' + "\n" + "}")
-				if exists(CONFIG_PATH) and exists(str(self.iptosatconfalternate)):
-					move(CONFIG_PATH, self.iptosatlist1conf)
-					move(self.iptosatconfalternate, self.fileconf)
-					self.secondSuscription = True
-				elif exists(CONFIG_PATH) and exists(str(self.iptosatlist2conf)):
-					move(CONFIG_PATH, self.iptosatlist1conf)
-					move(self.iptosatlist2conf, self.fileconf)
-					self.secondSuscription = True
-				elif exists(CONFIG_PATH) and exists(str(self.iptosatlist1conf)):
-					move(CONFIG_PATH, self.iptosatlist2conf)
-					move(self.iptosatlist1conf, self.fileconf)
-					self.secondSuscription = False
-				if exists(PLAYLIST_PATH) and exists(str(self.iptosatjsonalternate)):
-					move(PLAYLIST_PATH, self.iptosatlist1json)
-					move(self.iptosatjsonalternate, self.filejson)
-					self.secondSuscription = True
-				elif exists(PLAYLIST_PATH) and exists(str(self.iptosatlist2json)):
-					move(PLAYLIST_PATH, self.iptosatlist1json)
-					move(self.iptosatlist2json, self.filejson)
-					self.secondSuscription = True
-				elif exists(PLAYLIST_PATH) and exists(str(self.iptosatlist1json)):
-					move(PLAYLIST_PATH, self.iptosatlist2json)
-					move(self.iptosatlist1json, self.filejson)
-					self.secondSuscription = False
-				else:
-					if exists(str(self.iptosatjsonalternate)):  # user enters the iptosat.json file
-						if exists(str(self.iptosatlist1conf)):
-							move(self.iptosatjsonalternate, self.iptosatlist1json)
-						if exists(str(self.iptosatlist2conf)):
-							move(self.iptosatjsonalternate, self.iptosatlist2json)
-						self.secondSuscription = False
-				self.getUserData()
-				if BoxInfo.getItem("distro") in ("norhap", "openspa"):
-					if "http" not in currentservice and not self.session.nav.getRecordings():
-						if not exists(str(OSCAM_SERVER)) or exists(str(ENIGMA2_PATH_LISTS + "iptosatjsoncard")):
-							eConsoleAppContainer().execute(f'sleep 6 && wget -O /dev/null -q http://127.0.0.1/web/zap?sRef={currentservice}')
-				else:
-					if "http" not in currentservice and not self.session.nav.getRecordings():
-						eConsoleAppContainer().execute(f'sleep 6 && wget -O /dev/null -q http://127.0.0.1/web/zap?sRef={currentservice}')
-				if fileExists(CONFIG_PATH):
-					getUserDataSuscription()
-				self["codestatus"].hide()
-			except Exception as err:
-				print("ERROR: %s" % str(err))
+				categories = None
+				if config.plugins.IPToSAT.typecategories.value == "all" and not exists(SELECTION_FILE):
+					categories = (CONFIG_PATH_CATEGORIES, self.categoriesallwildcard, self.categoriesallwildcardchanged)
+				cleanup = (SUSCRIPTION_USER_DATA,)
+				if categories:
+					cleanup += (ALL_CATEGORIES, WILD_CARD_ALL_CATEGORIES, WILD_CARD_CATYOURLIST)
+				selected = subscriptions.toggle(CONFIG_PATH, PLAYLIST_PATH, self.iptosatconfalternate, self.iptosatjsonalternate,
+					self.iptosatlist1conf, self.iptosatlist1json, self.iptosatlist2conf, self.iptosatlist2json,
+					categories, cleanup, self.subscriptionState())
+			except (OSError, ValueError, RuntimeError) as err:
+				self.subscriptionChangeError(err)
+				return
+			self.subscriptionChanged(selected)
+
+	def subscriptionState(self):
+		files = {
+			"categories": CONFIG_PATH_CATEGORIES,
+			"all_categories": ALL_CATEGORIES,
+			"all_wildcard": WILD_CARD_ALL_CATEGORIES,
+			"selected_wildcard": WILD_CARD_CATYOURLIST,
+		}
+		return (SUBSCRIPTION_STATE, files, config.plugins.IPToSAT.typecategories.value,
+			config.plugins.IPToSAT.usercategories.value, POSTER_INDEX)
+
+	def subscriptionChangeAllowed(self):
+		if BoxInfo.getItem("distro") in ("norhap", "openspa") and not exists(ENIGMA2_PATH_LISTS + "iptosatjsoncard") and exists(OSCAM_SERVER) and exists(ENIGMA2_PATH_LISTS + "iptosatjsonall"):
+			self.session.open(MessageBox, language.get(lang, "55"), MessageBox.TYPE_INFO, simple=True)
+			return False
+		if self.session.nav.getRecordings():
+			self.session.open(MessageBox, language.get(lang, "208"), MessageBox.TYPE_INFO, simple=True)
+			return False
+		if categoriesUpdateInProgress():
+			self.session.open(MessageBox, language.get(lang, "250"), MessageBox.TYPE_INFO, simple=True)
+			return False
+		return True
+
+	def subscriptionChangeError(self, err):
+		log("Subscription change failed: " + str(err))
+		self.session.open(MessageBox, language.get(lang, "283"), MessageBox.TYPE_ERROR, simple=True)
+
+	def subscriptionChanged(self, selected):
+		self._subscription_request_id += 1
+		self._api_request_id += 1
+		self.url = None
+		self.channels = []
+		self.categories = []
+		self.in_channels = False
+		config.plugins.IPToSAT.typecategories.value = selected[0]
+		config.plugins.IPToSAT.typecategories.save()
+		config.plugins.IPToSAT.usercategories.value = selected[1]
+		config.plugins.IPToSAT.usercategories.save()
+		getUserDataSuscription()
+		configfile.save()
+		self.secondSuscription = exists(self.iptosatlist1conf)
+		self.getUserData()
+		self["codestatus"].hide()
+		service = self.session.nav.getCurrentlyPlayingServiceReference()
+		if service:
+			currentservice = service.toString()
+			if "http" not in currentservice:
+				if BoxInfo.getItem("distro") not in ("norhap", "openspa") or not exists(OSCAM_SERVER) or exists(ENIGMA2_PATH_LISTS + "iptosatjsoncard"):
+					if config.servicelist.startupservice.value:
+						self.session.nav.stopService()
+					eConsoleAppContainer().execute(f'sleep 6 && wget -O /dev/null -q http://127.0.0.1/web/zap?sRef={currentservice}')
 
 	def doChangeList(self, answer):
+		if not answer or not self.subscriptionChangeAllowed():
+			return
 		try:
-			if answer:
-				if exists(str(self.iptosatconfchange)):
-					move(self.iptosatconfchange, self.iptosatlist1conf)
-				if exists(str(self.iptosatjsonchange)):
-					move(self.iptosatjsonchange, self.iptosatlist1json)
-					if config.plugins.IPToSAT.typecategories.value == "all" and not exists(SELECTION_FILE):
-						if exists(str(ALL_CATEGORIES)):
-							remove(ALL_CATEGORIES)
-						if exists(str(WILD_CARD_ALL_CATEGORIES)):
-							remove(WILD_CARD_ALL_CATEGORIES)
-						if exists(str(WILD_CARD_CATYOURLIST)):
-							remove(WILD_CARD_CATYOURLIST)
-					else:
-						if config.plugins.IPToSAT.usercategories.value:
-							config.plugins.IPToSAT.usercategories.value = False
-							config.plugins.IPToSAT.usercategories.save()
-			else:
-				self.session.open(MessageBox, language.get(lang, "46") + "\n\n" + language.get(lang, "42"), MessageBox.TYPE_INFO)
-		except Exception as err:
-			print("ERROR: %s" % str(err))
-		self.toggleSecondList()
-
-	def doChangeList2(self, answer):
-		try:
-			if answer:
-				move(self.iptosatconfchange, self.iptosatlist2conf)
-				move(self.iptosatjsonchange, self.iptosatlist2json)
-				if config.plugins.IPToSAT.typecategories.value == "all" and not exists(SELECTION_FILE):
-					if exists(str(ALL_CATEGORIES)):
-						remove(ALL_CATEGORIES)
-					if exists(str(WILD_CARD_ALL_CATEGORIES)):
-						remove(WILD_CARD_ALL_CATEGORIES)
-					if exists(str(WILD_CARD_CATYOURLIST)):
-						remove(WILD_CARD_CATYOURLIST)
-				else:
-					if config.plugins.IPToSAT.usercategories.value:
-						config.plugins.IPToSAT.usercategories.value = False
-						config.plugins.IPToSAT.usercategories.save()
-			else:
-				self.session.open(MessageBox, language.get(lang, "46") + "\n\n" + language.get(lang, "42"), MessageBox.TYPE_INFO)
-		except Exception as err:
-			print("ERROR: %s" % str(err))
-		self.toggleSecondList()
+			legacy = config.plugins.IPToSAT.typecategories.value == "all" and not exists(SELECTION_FILE)
+			cleanup = (SUSCRIPTION_USER_DATA,)
+			if legacy:
+				cleanup += (ALL_CATEGORIES, WILD_CARD_ALL_CATEGORIES, WILD_CARD_CATYOURLIST)
+			selected = subscriptions.replace_active(CONFIG_PATH, PLAYLIST_PATH, self.iptosatconfchange,
+				self.iptosatjsonchange, CONFIG_PATH_CATEGORIES if legacy else None, cleanup, self.subscriptionState())
+		except (OSError, ValueError, RuntimeError) as err:
+			self.subscriptionChangeError(err)
+			return
+		self.subscriptionChanged(selected)
 
 	def setChangeList(self):
 		if self.storage:
 			try:
-				if not exists(str(self.changefolder)):
-					makedirs(self.changefolder)
-				if not exists(str(self.alternatefolder)):
-					makedirs(self.alternatefolder)
-				if not exists(str(self.iptosatjsonchange)) and not exists(str(self.iptosatlist1json)) and not exists(str(self.iptosatlist2json)):
-					with open(str(self.iptosatjsonchange), 'w') as fw:
-						fw.write("{" + "\n" + '	"playlist": []' + "\n" + "}")
-				if exists(str(self.iptosatconfchange)) and exists(str(self.iptosatjsonchange)) and not exists(str(self.iptosatlist1conf)) and not exists(str(self.iptosatlist2conf)) and not exists(str(self.iptosatconfalternate)) and not exists(str(self.iptosatjsonalternate)):
-					move(self.fileconf, self.iptosatlist1conf)
-					move(self.iptosatconfchange, self.fileconf)
-					move(self.filejson, self.iptosatlist1json)
-					move(self.iptosatjsonchange, self.filejson)
-					if config.plugins.IPToSAT.typecategories.value == "all" and not exists(SELECTION_FILE):
-						move(CONFIG_PATH_CATEGORIES, self.categoriesallwildcardchanged)
-						if exists(str(ALL_CATEGORIES)):
-							remove(ALL_CATEGORIES)
-						if exists(str(WILD_CARD_ALL_CATEGORIES)):
-							remove(WILD_CARD_ALL_CATEGORIES)
-					else:
-						if config.plugins.IPToSAT.usercategories.value:
-							config.plugins.IPToSAT.usercategories.value = False
-							config.plugins.IPToSAT.usercategories.save()
-					self.getUserData()
-					if fileExists(CONFIG_PATH):
-						getUserDataSuscription()
-					self.session.openWithCallback(self.doChangeList, MessageBox, language.get(lang, "73") + config.plugins.IPToSAT.domain.value + "\n\n" + language.get(lang, "59") + self.alternatefolder + "/", MessageBox.TYPE_INFO)
-				if not exists(str(self.iptosatjsonchange)) and not exists(str(self.iptosatconfchange)) and not exists(str(self.iptosatlist1conf)) and not exists(str(self.iptosatlist2conf)) and not exists(str(self.iptosatconfalternate)):
-					self.session.open(MessageBox, language.get(lang, "49") + self.changefolder + "/\n\n" + language.get(lang, "50"), MessageBox.TYPE_INFO)
-				if exists(str(self.iptosatconfalternate)) and exists(str(self.iptosatconfchange)):
-					if exists(str(self.iptosatlist1conf)):
-						remove(self.iptosatconfalternate)
-					if exists(str(self.iptosatlist2conf)):
-						remove(self.iptosatconfalternate)
-				if exists(str(self.iptosatjsonalternate)) and exists(str(self.iptosatjsonchange)):
-					if exists(str(self.iptosatlist1json)):
-						remove(self.iptosatjsonalternate)
-					if exists(str(self.iptosatlist2json)):
-						remove(self.iptosatjsonalternate)
-					if exists(str(self.iptosatconfalternate)):
-						self.session.open(MessageBox, language.get(lang, "53") + "\n\n" + self.iptosatconfalternate + "\n\n" + language.get(lang, "54") + "\n\n" + self.iptosatconfchange + "\n\n" + language.get(lang, "41"), MessageBox.TYPE_INFO)
-				if exists(str(self.iptosatconfalternate)) and not exists(str(self.iptosatconfchange)):
-					self.session.open(MessageBox, language.get(lang, "49") + self.changefolder + "/", MessageBox.TYPE_INFO)
-				if exists(str(self.iptosatlist1conf)) and exists(str(self.iptosatconfchange)):
-					self.session.openWithCallback(self.doChangeList, MessageBox, language.get(lang, "48") + config.plugins.IPToSAT.domain.value + "\n\n" + language.get(lang, "45"), MessageBox.TYPE_YESNO, default=False)
-				if not exists(str(self.iptosatconfchange)):
+				if not self.subscriptionChangeAllowed():
+					return
+				makedirs(self.changefolder, exist_ok=True)
+				if not exists(self.iptosatconfchange):
 					self.session.open(MessageBox, language.get(lang, "40") + "\n\n" + self.changefolder + "/\n\n" + language.get(lang, "56"), MessageBox.TYPE_INFO)
-				if exists(str(self.iptosatlist2conf)) and exists(str(self.iptosatconfchange)):
-					self.session.openWithCallback(self.doChangeList2, MessageBox, language.get(lang, "48") + config.plugins.IPToSAT.domain.value + "\n\n" + language.get(lang, "45"), MessageBox.TYPE_YESNO, default=False)
-				self.getUserData()
-				self["codestatus"].hide()
-			except Exception as err:
-				print("ERROR: %s" % str(err))
+					return
+				self.session.openWithCallback(self.doChangeList, MessageBox, language.get(lang, "48") + config.plugins.IPToSAT.domain.value + "\n\n" + language.get(lang, "45"), MessageBox.TYPE_YESNO, default=False)
+			except OSError as err:
+				self.subscriptionChangeError(err)
 
 	def exists(self, sref, playlist):
 		try:
@@ -4392,12 +4287,16 @@ class AssignService(ChannelSelectionBase):
 		request.addErrback(lambda failure: self.error(failure) if not self._screen_closed and self._api_request_id == request_id else None)
 
 	def suscription(self, url, callback):
+		self._subscription_request_id += 1
+		request_id = self._subscription_request_id
 		parsed = urlparse(url)
 		if parsed.scheme == "https" and sslverify:
 			sslfactory = SSLFactory(parsed.hostname)
-			getPage(str.encode(url), sslfactory).addCallback(callback)
+			request = getPage(str.encode(url), sslfactory)
 		else:
-			getPage(str.encode(url)).addCallback(callback)
+			request = getPage(str.encode(url))
+		request.addCallback(lambda data: callback(data) if not self._screen_closed and self._subscription_request_id == request_id else None)
+		request.addErrback(lambda failure: log("Subscription status request failed: " + type(failure.value).__name__) if not self._screen_closed and self._subscription_request_id == request_id else None)
 
 	def error(self, error=False):
 		try:

@@ -50,6 +50,22 @@ def save_json(path, data):
 			os.unlink(filename)
 
 
+def save_subscription_posters(index_path, subscription_id, posters):
+	prefix = os.path.basename(index_path) + ".provider."
+	directory = os.path.dirname(index_path)
+	save_json(os.path.join(directory, prefix + subscription_id), posters)
+	merged = {}
+	legacy = index_path + ".legacy"
+	paths = [legacy] if os.path.exists(legacy) else []
+	paths += [os.path.join(directory, name) for name in sorted(os.listdir(directory)) if name.startswith(prefix)]
+	for path in paths:
+		data = read_json(path, {})
+		if not isinstance(data, dict):
+			raise ValueError("Invalid subscription poster index")
+		merged.update(data)
+	save_json(index_path, merged)
+
+
 def image_url(value):
 	try:
 		parsed = urlsplit(value)

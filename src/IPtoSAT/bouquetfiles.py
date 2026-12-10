@@ -1,4 +1,6 @@
 import os
+import re
+import shutil
 import tempfile
 
 
@@ -70,3 +72,69 @@ def write_transaction(changes):
 		if rollback_errors:
 			raise OSError("%s; rollback failed: %s" % (error, "; ".join(rollback_errors))) from error
 		raise
+
+
+_IPTOSAT_BOUQUET = re.compile(r"userbouquet\.iptosat_norhap(?:_[^/\\]+)?\.tv(?:\.del)?\Z")
+_IPTOSAT_REFERENCE = re.compile(
+	r'FROM\s+BOUQUET\s+"userbouquet\.iptosat_norhap(?:_[^"/\\]+)?\.tv"', re.IGNORECASE)
+_RECOVERY_PREFIX = ".iptosat-bouquets-"
+
+
+def _iptosat_bouquets(directory):
+	return {name for name in os.listdir(directory) if _IPTOSAT_BOUQUET.fullmatch(name)}
+
+
+def with_iptosat_cleanup(directory, index_path, operation):
+	if any(name.startswith(_RECOVERY_PREFIX) for name in os.listdir(directory)):
+		raise RuntimeError("Bouquet recovery files exist in " + directory)
+	names = _iptosat_bouquets(directory)
+	paths = [os.path.join(directory, name) for name in names]
+	for path in paths + [index_path]:
+		if os.path.islink(path) or (os.path.exists(path) and not os.path.isfile(path)):
+			raise ValueError("Invalid bouquet file: " + path)
+	index_exists = os.path.exists(index_path)
+	if index_exists:
+		with open(index_path, "r", encoding="utf-8") as file:
+			lines = file.readlines()
+		index_data = "".join(line for line in lines if not (
+			line.lstrip().startswith("#SERVICE ") and _IPTOSAT_REFERENCE.search(line))).encode("utf-8")
+	backup = tempfile.mkdtemp(prefix=_RECOVERY_PREFIX, dir=directory)
+	modified = False
+	retain = False
+	try:
+		for path in paths + ([index_path] if index_exists else []):
+			shutil.copy2(path, os.path.join(backup, os.path.basename(path)))
+		modified = True
+		if index_exists:
+			atomic_write(index_path, index_data)
+		for path in paths:
+			os.unlink(path)
+		result = operation()
+		if result is False:
+			raise RuntimeError("Bouquet generation could not complete")
+		return result
+	except BaseException as error:
+		if modified:
+			failures = []
+			try:
+				for name in _iptosat_bouquets(directory) - names:
+					os.unlink(os.path.join(directory, name))
+			except OSError as rollback_error:
+				failures.append(str(rollback_error))
+			for path in paths + [index_path]:
+				saved = os.path.join(backup, os.path.basename(path))
+				try:
+					if os.path.exists(saved):
+						os.replace(saved, path)
+					elif path == index_path and not index_exists and os.path.exists(path):
+						os.unlink(path)
+				except OSError as rollback_error:
+					failures.append(str(rollback_error))
+			if failures:
+				retain = True
+				raise RuntimeError("Bouquet rollback failed; retain recovery files in %s: %s" %
+					(backup, "; ".join(failures))) from error
+		raise
+	finally:
+		if not retain:
+			shutil.rmtree(backup)
