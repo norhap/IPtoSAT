@@ -56,6 +56,10 @@ No se captura la salida de exteplayer3 ni se graba la señal DVB. Se conservan
 el nombre, la descripción, el evento y los identificadores EPG del canal.
 ServiceApp con reemplazo activo y ServiceHisilicon no se admiten.
 
+El aviso de inicio de grabación depende también de Enigma2. Si todavía indica
+que cambiar de canal detendrá la grabación, instale la versión compatible de
+Enigma2 y de IPToSAT y reinicie Enigma2 para cargar ambas actualizaciones.
+
 El traspaso libera la conexión de reproducción antes de solicitar la de
 grabación. Con una sola conexión, se protege la grabación: IPToSAT no arranca
 su player y bloquea el visionado de los DVB enlazados y de streams identificados
