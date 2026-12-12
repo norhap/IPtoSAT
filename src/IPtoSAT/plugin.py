@@ -1,6 +1,7 @@
 from enigma import iPlayableService, iServiceInformation, iFrontendInformation, eDVBDB, eTimer, eActionMap, gRGB, eConsoleAppContainer, eServiceReference, getBestPlayableServiceReference, getDesktop
 from boxbranding import getBoxType  # MODEL import from getBoxType for all images OE
 from requests import get
+from requests.exceptions import RequestException
 from process import ProcessList
 from urllib.request import urlopen, Request
 from urllib.parse import unquote, urlparse, urlsplit, urlunsplit
@@ -14,9 +15,11 @@ from os import listdir, makedirs, remove, unlink, symlink, replace
 from os.path import join, exists, getmtime, normpath, islink, splitext, basename, dirname
 from configparser import ConfigParser
 from io import BytesIO
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory, mkdtemp
+from zipfile import BadZipFile
 from time import sleep, localtime, mktime, time
-from shutil import move, copy
+from shutil import move, copy, rmtree, which
+from shlex import quote
 from re import search, sub, match
 from sys import stdout, maxsize
 from RecordTimer import RecordTimerEntry
@@ -43,7 +46,7 @@ from Screens.ChoiceBox import ChoiceBox
 from Screens.Standby import TryQuitMainloop
 from Screens.Toast import Toast
 from .epgchannels import ensureSportsEPGChannels, updateEPGChannelIds
-from . import atresmedia, tdtchannels, subscriptions, bouquetfiles
+from . import atresmedia, tdtchannels, subscriptions, bouquetfiles, channellists
 from .vodposters import MARKED_CATEGORIES, POSTER_INDEX, image_url, marked_categories, read_json, save_json, save_subscription_posters, service_key
 from .categories import SELECTION_FILE, category_map, category_matchers, current_provider, entries, excluded_bouquets, fetch_catalog, match_category, read_selections, remove_excluded_entries, save_provider
 import NavigationInstance
@@ -127,6 +130,8 @@ WILD_CARD_EPG_FILE = resolveFilename(SCOPE_CONFIG, "wildcardepg")
 WILD_CARD_BOUQUETSTV = resolveFilename(SCOPE_CONFIG, "wildcardbouquetstv")
 ENIGMA2_PATH_LISTS = resolveFilename(SCOPE_CONFIG)
 FILES_TUXBOX = "/etc/tuxbox"
+CHANNELS_LIST_INSTALL_STATUS = join(ENIGMA2_PATH, ".iptosat-list-install-error")
+INCLUDE_VUPLUSMANIA = False
 FOLDER_OSCAM = ""
 SCRIPT_OSCAM = ""
 FILES_TUXBOX_CONFIG = "/etc/tuxbox/config"
@@ -4918,8 +4923,6 @@ class InstallChannelsLists(Screen):
 		self.onClose.append(self._markListScreenClosed)
 		self.storage = False
 		self.folderlistchannels = None
-		self.zip_jungle = None
-		self.zip_sorys_vuplusmania = None
 		self.path = None
 		self.backupdirectory = None
 		self.backupChannelList = None
@@ -4976,8 +4979,6 @@ class InstallChannelsLists(Screen):
 			if self.path != "/" and "net" not in self.path and "autofs" not in self.path:
 				self.storage = True
 				self.folderlistchannels = join(self.path, f"IPToSAT/{MODEL}/ChannelsLists")
-				self.zip_jungle = join(self.folderlistchannels, "jungle.zip")
-				self.zip_sorys_vuplusmania = join(self.folderlistchannels, "sorys_vuplusmania.zip")
 				self.zip_tuxbox_xml = join(self.folderlistchannels, "tuxbox-xml-master.zip")
 				backupfolder = ("BackupChannelsListNorhap" if BoxInfo.getItem("distro") == "norhap" else "BackupChannelsListSPA" if BoxInfo.getItem("distro") == "openspa" else "BackupChannelsList")
 				self.backupdirectory = join(self.path, f"IPToSAT/{MODEL}/{backupfolder}")
@@ -4993,6 +4994,11 @@ class InstallChannelsLists(Screen):
 		self.iniMenu()
 
 	def iniMenu(self):
+		if exists(CHANNELS_LIST_INSTALL_STATUS):
+			with open(CHANNELS_LIST_INSTALL_STATUS, "r", encoding="utf-8") as file:
+				error = file.read()
+			unlink(CHANNELS_LIST_INSTALL_STATUS)
+			self.session.open(MessageBox, language.get(lang, "285") + "\n" + error, MessageBox.TYPE_ERROR)
 		if not exists(CHANNELS_LISTS_PATH):
 			with open(CHANNELS_LISTS_PATH, 'w') as fw:
 				fw.write("{" + "\n" + '	"channelslists": []' + "\n" + "}")
@@ -5004,17 +5010,20 @@ class InstallChannelsLists(Screen):
 			list = []
 			for listtype in self.listChannels['channelslists']:
 				try:
-					list.append(str(listtype['listtype']))
+					name = str(listtype['listtype'])
+					if INCLUDE_VUPLUSMANIA or not name.startswith("Vuplusmania-"):
+						list.append(name)
 				except KeyError:
 					pass
+			self['list'].l.setList(list)
 			if len(list) > 0:
-				self['list'].l.setList(list)
 				self["status"].setText(language.get(lang, "92"))
 				self["key_red"].setText(language.get(lang, "89"))
 				self["key_green"].setText(language.get(lang, "90"))
 				self["key_yellow"].setText(language.get(lang, "92"))
 				self["status"].setText(language.get(lang, "2" if not self.backupChannelList else "226"))
 			else:
+				self["key_green"].setText("")
 				self["key_red"].setText(language.get(lang, "89"))
 				self["key_yellow"].setText(language.get(lang, "92"))
 				self["status"].setText(language.get(lang, "184" if not self.backupChannelList else "226"))
@@ -5053,8 +5062,8 @@ class InstallChannelsLists(Screen):
 	def _indexListsRepositories(self):
 		from zipfile import ZipFile
 
-		def download(url):
-			response = get(url, timeout=10)
+		def download(url, headers=None):
+			response = get(url, timeout=10, headers=headers)
 			try:
 				response.raise_for_status()
 				return response.content
@@ -5065,6 +5074,7 @@ class InstallChannelsLists(Screen):
 		reactor.callFromThread(self._setListProgress, "237")
 		norhap = download('https://github.com/norhap/channelslists/archive/refs/heads/main.zip')
 		reactor.callFromThread(self._setListProgress, "238")
+		gioppygio = download(channellists.GIOPPYGIO_PAGE, channellists.GIOPPYGIO_HEADERS)
 		indexlistssources = {"channelslists": []}
 		with TemporaryDirectory(prefix="iptosat-lists-", dir=self.folderlistchannels) as folder:
 			with ZipFile(BytesIO(jungle)) as archive:
@@ -5093,13 +5103,16 @@ class InstallChannelsLists(Screen):
 				date = indexdatecomunitarias if "Comunitarias" in entry else indexdate
 				name = str([basename(entry), date])[1:-1].replace('\'', '').replace(',', '   ')
 				indexlistssources['channelslists'].append({'listtype': name})
-			for file in glob(join(folder, '*', '*Vuplusmania-*', '*actualizacion*')):
-				with open(file, 'r') as fr:
-					for indexdate in fr:
-						indexdate = indexdate.replace("[", "")
-			for entry in glob(join(folder, '*', '*Vuplusmania-*')):
-				name = str([basename(entry), indexdate])[1:-1].replace('\'', '').replace(',', '   ')
-				indexlistssources['channelslists'].append({'listtype': name})
+			if INCLUDE_VUPLUSMANIA:
+				for file in glob(join(folder, '*', '*Vuplusmania-*', '*actualizacion*')):
+					with open(file, 'r') as fr:
+						for indexdate in fr:
+							indexdate = indexdate.replace("[", "")
+				for entry in glob(join(folder, '*', '*Vuplusmania-*')):
+					name = str([basename(entry), indexdate])[1:-1].replace('\'', '').replace(',', '   ')
+					indexlistssources['channelslists'].append({'listtype': name})
+
+		indexlistssources['channelslists'].extend(channellists.gioppygio_catalog(gioppygio.decode("utf-8")))
 
 		reactor.callFromThread(self._setListProgress, "239")
 		tempname = None
@@ -5236,56 +5249,69 @@ class InstallChannelsLists(Screen):
 			self.session.open(MessageBox, "ERROR: %s" % str(err), MessageBox.TYPE_ERROR, default=False, timeout=10)
 
 	def doInstallChannelsList(self, answer):
-		from zipfile import ZipFile
 		channelslists = self["list"].getCurrent()
-		if answer:
-			dirpath = ""
+		if not answer or not channelslists:
+			return
+		if self.session.nav.getRecordings():
+			self.session.open(MessageBox, language.get(lang, "208"), MessageBox.TYPE_INFO, simple=True)
+			return
+		stage = None
+		try:
+			name = channelslists.split()[0]
+			if name.startswith("Jungle-"):
+				source = "jungle"
+				url = 'https://github.com/jungla-team/Canales-enigma2/archive/refs/heads/main.zip'
+			elif name.startswith("Sorys-") or (INCLUDE_VUPLUSMANIA and name.startswith("Vuplusmania-")):
+				source = "sorys"
+				url = 'https://github.com/norhap/channelslists/archive/refs/heads/main.zip'
+			elif name.startswith("GioppyGio-"):
+				source = "gioppygio"
+				entry = next((entry for entry in self.listChannels["channelslists"]
+					if entry.get("listtype") == channelslists), None)
+				if not entry or not entry.get("url"):
+					raise ValueError("Update the channel list catalogue first")
+				url = entry["url"]
+				if not channellists.is_gioppygio_url(url):
+					raise ValueError("Invalid GioppyGio download URL")
+			else:
+				raise ValueError("Unknown channel list")
+			python = which("python3")
+			if not python:
+				raise RuntimeError("python3 executable not found")
+			headers = channellists.GIOPPYGIO_HEADERS if source == "gioppygio" else None
+			response = get(url, timeout=30, headers=headers)
 			try:
-				urljungle = 'https://github.com/jungla-team/Canales-enigma2/archive/refs/heads/main.zip'
-				urlnorhap = 'https://github.com/norhap/channelslists/archive/refs/heads/main.zip'
-				junglerepository = get(urljungle, timeout=10)
-				norhaprepository = get(urlnorhap, timeout=10)
-				tuxboxrepository = get(self.tuxboxxml, timeout=10)
-				with open(str(self.zip_tuxbox_xml), "wb") as xml:
-					xml.write(tuxboxrepository.content)
-				if exists(str(self.zip_tuxbox_xml)):
-					with ZipFile(self.zip_tuxbox_xml, 'r') as zipfile:
-						zipfile.extractall(self.folderlistchannels)
-				with open(CHANNELS_LISTS_PATH, 'w') as fw:
-					fw.write("{" + "\n" + '	"channelslists": []' + "\n" + "}")
-				if "Jungle-" in channelslists:
-					dirpath = self.folderlistchannels + '/**/' + channelslists.split()[0] + '/etc/enigma2'
-					with open(str(self.zip_jungle), "wb") as jungle:
-						jungle.write(junglerepository.content)
-					with ZipFile(self.zip_jungle, 'r') as zipfile:
-						zipfile.extractall(self.folderlistchannels)
-				if "Sorys-" in channelslists or "Vuplusmania-" in channelslists:
-					dirpath = self.folderlistchannels + '/**/' + channelslists.split()[0]
-					with open(str(self.zip_sorys_vuplusmania), "wb") as norhap:
-						norhap.write(norhaprepository.content)
-					with ZipFile(self.zip_sorys_vuplusmania, 'r') as zipfile:
-						zipfile.extractall(self.folderlistchannels)
-				for dirnewlist in glob(dirpath, recursive=True):
-					for files in [x for x in listdir(dirnewlist) if x.endswith(".tv")]:
-						newfiles = join(dirnewlist, files)
-						if exists(str(newfiles)):
-							self.session.open(MessageBox, language.get(lang, "77") + "   " + str(channelslists), MessageBox.TYPE_INFO, simple=True)
-							for installedlist in [x for x in listdir(ENIGMA2_PATH) if "alternatives." in x or x.startswith("whitelist") or "lamedb" in x or "satellites.xml" in x or "atsc.xml" in x or "terrestrial.xml" in x or ".radio" in x or ".tv" in x or "blacklist" in x]:
-								installedfiles = join(ENIGMA2_PATH, installedlist)
-								if installedfiles:
-									remove(installedfiles)
-							if exists(self.folderlistchannels + '/tuxbox-xml-master'):
-								eConsoleAppContainer().execute('sleep 2 ; init 4 ; sleep 2 ; mv -f ' + dirnewlist + '/*.xml' + " " + FILES_TUXBOX + '/ ; cp -f ' + dirnewlist + '/*' + " " + ENIGMA2_PATH_LISTS + ' ; cp -f ' + self.folderlistchannels + '/tuxbox-xml-master/xml/*.xml ' + FILES_TUXBOX + '/ ; rm -f ' + ENIGMA2_PATH_LISTS + 'actualizacion ; init 3')
-							else:
-								eConsoleAppContainer().execute('sleep 2 ; init 4 ; sleep 2 ; mv -f ' + dirnewlist + '/*.xml' + " " + FILES_TUXBOX + '/ ; cp -f ' + dirnewlist + '/*' + " " + ENIGMA2_PATH_LISTS + ' ; rm -f ' + ENIGMA2_PATH_LISTS + 'actualizacion ; init 3')
-						else:
-							return self.session.open(MessageBox, language.get(lang, "228") + "   " + str(channelslists) + "\n" + language.get(lang, "221"), MessageBox.TYPE_ERROR, simple=True)
-				workdirectory = self.folderlistchannels + '/*'
-				for dirfiles in glob(workdirectory, recursive=True):
-					if exists(str(dirfiles)):
-						eConsoleAppContainer().execute('sleep 15 && rm -rf ' + dirfiles)
-			except Exception as err:
-				self.session.open(MessageBox, "ERROR: %s" % str(err), MessageBox.TYPE_ERROR, default=False, timeout=10)
+				response.raise_for_status()
+				data = response.content
+			finally:
+				response.close()
+			stage = mkdtemp(prefix="iptosat-install-", dir=self.folderlistchannels)
+			channellists.stage_list(data, source, name, stage)
+			script = channellists.__file__
+			if not exists(script):
+				script = getattr(channellists, "__cached__", None)
+			if not script or not exists(script):
+				raise RuntimeError("Channel list installer is missing")
+			command = ("sleep 2; if init 4; then sleep 2; if %s %s %s %s %s; then :; "
+				"elif [ ! -f %s ]; then echo 'Channel list installer failed to start' > %s; fi; "
+				"else echo 'Could not stop Enigma2' > %s; fi; init 3") % tuple(
+				quote(value) for value in (python, script, stage, ENIGMA2_PATH,
+					CHANNELS_LIST_INSTALL_STATUS, CHANNELS_LIST_INSTALL_STATUS,
+					CHANNELS_LIST_INSTALL_STATUS, CHANNELS_LIST_INSTALL_STATUS))
+			result = eConsoleAppContainer().execute(command)
+			if result:
+				raise RuntimeError("Could not start channel list installation: %s" % result)
+			stage = None
+			self["iptosatactions"].setEnabled(False)
+			self.session.open(MessageBox, language.get(lang, "77") + "   " + channelslists, MessageBox.TYPE_INFO, simple=True)
+		except (RequestException, OSError, ValueError, RuntimeError, BadZipFile) as err:
+			if stage is not None:
+				try:
+					rmtree(stage)
+				except OSError as cleanup_error:
+					err = RuntimeError("%s; could not remove %s: %s" % (err, stage, cleanup_error))
+			print("[IPToSAT] Channel list preparation failed: %s" % err)
+			self.session.open(MessageBox, language.get(lang, "228") + "\n" + str(err), MessageBox.TYPE_ERROR, simple=True)
 
 	def goRight(self):
 		self["list"].pageDown()

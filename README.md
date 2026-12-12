@@ -176,10 +176,21 @@ esta función.
 
 ## Actualización del catálogo de listas
 
-El botón amarillo descarga e indexa las listas de Jungle y ChannelLists en
-segundo plano, mostrando las fases en pantalla. Si la actualización falla, se
-mantiene el catálogo anterior. La instalación de una lista sigue siendo una
-acción independiente.
+El botón amarillo actualiza en segundo plano el catálogo de Jungle, Sorys y
+GioppyGio, mostrando sus variantes y fechas. Sorys sigue procediendo del
+repositorio ChannelLists; Vuplusmania permanece deshabilitado. Si falla alguna
+fuente se conserva el catálogo anterior. Los enlaces de GioppyGio cambian al
+actualizar sus listas: si una descarga ya no existe, actualice el catálogo.
+
+El botón verde instala la lista seleccionada y reinicia Enigma2. Se comprueba
+la descarga antes de reemplazar las listas y se conservan los XML existentes
+en `/etc/enigma2` y `/etc/tuxbox`; el `satellites.xml` incluido en las listas
+no se instala. La actualización de XML sigue siendo independiente mediante
+MENU. Antes de instalar conviene guardar una copia de la lista actual.
+Si falla la instalación se intenta restaurar la anterior; si el aviso indica
+un directorio `.iptosat-list-recovery-*`, consérvelo para recuperarla. Un
+corte de energía durante la instalación requiere revisar esos archivos antes
+de reintentar.
 
 ## EPG IPTV y DVB
 
