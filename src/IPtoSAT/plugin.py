@@ -11,7 +11,7 @@ from twisted.internet.threads import deferToThread
 from datetime import datetime
 from json import dump, loads
 from glob import glob
-from os import listdir, makedirs, remove, unlink, symlink, replace
+from os import listdir, makedirs, remove, unlink, symlink, replace, statvfs
 from os.path import join, exists, getmtime, normpath, islink, splitext, basename, dirname
 from configparser import ConfigParser
 from io import BytesIO
@@ -1058,8 +1058,6 @@ class IPToSATSetup(Screen, ConfigListScreen):
 		Screen.__init__(self, session)
 		self.skinName = ["IPToSATSetup"] if screenWidth == 1920 else ["Setup"]
 		self.setup_title = language.get(lang, "13")
-		self.storage = False
-		self.path = None
 		self.onChangedEntry = []
 		self.list = []
 		ConfigListScreen.__init__(self, self.list, session=session, on_change=self.changedEntry)
@@ -1092,11 +1090,6 @@ class IPToSATSetup(Screen, ConfigListScreen):
 		self.tdtchannels_enabled = config.plugins.IPToSAT.tdtchannels.value
 		self.atresmedia_enabled = config.plugins.IPToSAT.atresmedia.value
 		self.onLayoutFinish.append(self.layoutFinished)
-		for partition in harddiskmanager.getMountedPartitions():
-			self.path = normpath(partition.mountpoint)
-			if self.path != "/" and "net" not in self.path and "autofs" not in self.path:
-				if exists(str(self.path)) and listdir(self.path):
-					self.storage = True
 		if BoxInfo.getItem("distro") in ("norhap", "openspa") and exists(PLAYLIST_PATH):
 			if not exists(ENIGMA2_PATH_LISTS + "iptosatjsonall") and not exists(ENIGMA2_PATH_LISTS + "iptosatjsoncard") and exists(str(OSCAM_SERVER)):
 				copy(PLAYLIST_PATH, ENIGMA2_PATH_LISTS + "iptosatjsoncard")
@@ -1198,8 +1191,7 @@ class IPToSATSetup(Screen, ConfigListScreen):
 							config.plugins.IPToSAT.timecardon[day]))
 		END Card timer, unused code.
 		"""
-		if self.storage:
-			self.list.append(getConfigListEntry(language.get(lang, "88"), config.plugins.IPToSAT.installchannelslist))
+		self.list.append(getConfigListEntry(language.get(lang, "88"), config.plugins.IPToSAT.installchannelslist))
 		self.list.append(getConfigListEntry(language.get(lang, "259"),
 			config.plugins.IPToSAT.tdtchannels, language.get(lang, "260")))
 		self.list.append(getConfigListEntry(language.get(lang, "265"),
@@ -4922,11 +4914,16 @@ class InstallChannelsLists(Screen):
 		self._updatingLists = False
 		self.onClose.append(self._markListScreenClosed)
 		self.storage = False
+		self.tmpworkspace = False
 		self.folderlistchannels = None
 		self.path = None
 		self.backupdirectory = None
 		self.backupChannelList = None
-		self.tuxboxxml = 'https://github.com/OpenPLi/tuxbox-xml/archive/refs/heads/master.zip'  # TUXBOX FILES UPDATE REPOSITORY OPenPLi
+		# TUXBOX XML FILES UPDATE REPOSITORIES: (label, zip url, extracted folder, xml subfolder)
+		self.tuxboxsources = [
+			("OpenPLi", 'https://github.com/OpenPLi/tuxbox-xml/archive/refs/heads/master.zip', "tuxbox-xml-master", "xml"),
+			("OE-Alliance", 'https://github.com/oe-alliance/oe-alliance-tuxbox-common/archive/refs/heads/master.zip', "oe-alliance-tuxbox-common-master", "src")
+		]
 		self.skinName = ["InstallChannelsListsIPToSAT"]
 		self.setTitle(language.get(lang, "88"))
 		self['list'] = MenuList([])
@@ -4979,7 +4976,6 @@ class InstallChannelsLists(Screen):
 			if self.path != "/" and "net" not in self.path and "autofs" not in self.path:
 				self.storage = True
 				self.folderlistchannels = join(self.path, f"IPToSAT/{MODEL}/ChannelsLists")
-				self.zip_tuxbox_xml = join(self.folderlistchannels, "tuxbox-xml-master.zip")
 				backupfolder = ("BackupChannelsListNorhap" if BoxInfo.getItem("distro") == "norhap" else "BackupChannelsListSPA" if BoxInfo.getItem("distro") == "openspa" else "BackupChannelsList")
 				self.backupdirectory = join(self.path, f"IPToSAT/{MODEL}/{backupfolder}")
 				if not exists(str(self.folderlistchannels)):
@@ -4991,7 +4987,36 @@ class InstallChannelsLists(Screen):
 				if exists(str(self.backupdirectory)):
 					for fileschannelslist in [x for x in listdir(self.backupdirectory) if "alternatives." in x or x.startswith("whitelist") or "lamedb" in x or x.endswith(".radio") or x.endswith(".tv") or "blacklist" in x]:
 						self.backupChannelList = join(self.backupdirectory, fileschannelslist)
+		if not self.storage:
+			# Fallback for receivers without storage device: transient workspace in /tmp (RAM).
+			# Backup and restore remain disabled because /tmp does not survive a reboot.
+			self.tmpworkspace = True
+			self.storage = True
+			self.path = "/tmp/"
+			self.folderlistchannels = join("/tmp", f"IPToSAT/{MODEL}/ChannelsLists")
+			self.backupdirectory = None
+			self.backupChannelList = None
+			if not exists(str(self.folderlistchannels)):
+				makedirs(self.folderlistchannels)
+			workdirectory = self.folderlistchannels + '/*'
+			for dirfiles in glob(workdirectory, recursive=True):
+				if exists(str(dirfiles)):
+					eConsoleAppContainer().execute('rm -rf ' + dirfiles)
 		self.iniMenu()
+
+	def checkFreeWorkspace(self, requiredmb):
+		# Protect small receivers: /tmp is RAM-backed and limited in size.
+		if not self.tmpworkspace:
+			return True
+		try:
+			stats = statvfs(self.folderlistchannels)
+			freemb = stats.f_bavail * stats.f_frsize // (1024 * 1024)
+		except OSError:
+			freemb = 0
+		if freemb < requiredmb:
+			self.session.open(MessageBox, language.get(lang, "287").format(freemb, requiredmb), MessageBox.TYPE_ERROR, timeout=15)
+			return False
+		return True
 
 	def iniMenu(self):
 		if exists(CHANNELS_LIST_INSTALL_STATUS):
@@ -5027,6 +5052,8 @@ class InstallChannelsLists(Screen):
 				self["key_red"].setText(language.get(lang, "89"))
 				self["key_yellow"].setText(language.get(lang, "92"))
 				self["status"].setText(language.get(lang, "184" if not self.backupChannelList else "226"))
+		if self.tmpworkspace:
+			self["status"].setText(language.get(lang, "288") + "\n\n" + self["status"].getText())
 
 	def keyGreen(self):
 		channelslists = self["list"].getCurrent()
@@ -5034,7 +5061,7 @@ class InstallChannelsLists(Screen):
 			if self.session.nav.getRecordings():
 				self.session.open(MessageBox, language.get(lang, "208"), MessageBox.TYPE_INFO, simple=True)
 				return
-			else:
+			elif self.checkFreeWorkspace(50):
 				self.session.openWithCallback(self.doInstallChannelsList, MessageBox, language.get(lang, "91") + " " + channelslists, MessageBox.TYPE_YESNO)
 
 	def keyRed(self):
@@ -5160,13 +5187,15 @@ class InstallChannelsLists(Screen):
 				self.transponders = {}
 				from zipfile import ZipFile
 				try:
-					tuxboxrepository = get(self.tuxboxxml, timeout=10)
-					with open(str(self.zip_tuxbox_xml), "wb") as xml:
+					url, repofolder, xmlfolder = self.tuxboxsource
+					zip_tuxbox_xml = join(self.folderlistchannels, repofolder + ".zip")
+					tuxboxrepository = get(url, timeout=10)
+					with open(str(zip_tuxbox_xml), "wb") as xml:
 						xml.write(tuxboxrepository.content)
-					if exists(str(self.zip_tuxbox_xml)):
-						with ZipFile(self.zip_tuxbox_xml, 'r') as zipfile:
+					if exists(str(zip_tuxbox_xml)):
+						with ZipFile(zip_tuxbox_xml, 'r') as zipfile:
 							zipfile.extractall(self.folderlistchannels)
-					eConsoleAppContainer().execute('cp -a ' + self.folderlistchannels + '/tuxbox-xml-master/xml/*.xml ' + FILES_TUXBOX + '/')
+					eConsoleAppContainer().execute('cp -a ' + self.folderlistchannels + '/' + repofolder + '/' + xmlfolder + '/*.xml ' + FILES_TUXBOX + '/')
 					sleep(1)
 					readsatellitesxml = eDVBDB.getInstance().readSatellites(self.satList, self.satellites, self.transponders)
 					if readsatellitesxml:
@@ -5174,8 +5203,14 @@ class InstallChannelsLists(Screen):
 				except Exception as err:
 					print("ERROR: %s" % str(err))
 
-		if self.storage:
-			self.session.openWithCallback(doinstallXMLRepositorie, MessageBox, language.get(lang, "217"), MessageBox.TYPE_YESNO)
+		def selectTuxboxSource(choice):
+			if choice:
+				self.tuxboxsource = choice[1]
+				self.session.openWithCallback(doinstallXMLRepositorie, MessageBox, language.get(lang, "217"), MessageBox.TYPE_YESNO)
+
+		if self.storage and self.checkFreeWorkspace(20):
+			choices = [(label, (url, repofolder, xmlfolder)) for label, url, repofolder, xmlfolder in self.tuxboxsources]
+			self.session.openWithCallback(selectTuxboxSource, ChoiceBox, title=language.get(lang, "286"), list=choices)
 
 	def restoreBackupChannelsList(self):
 		def dorestoreBackupChannelsList(answer):
@@ -5224,7 +5259,7 @@ class InstallChannelsLists(Screen):
 			self.session.openWithCallback(dorestoreSettingsIPTOSAT, MessageBox, language.get(lang, "235"), MessageBox.TYPE_YESNO)
 
 	def getListsRepositories(self):
-		if self.storage:
+		if self.storage and self.checkFreeWorkspace(30):
 			self.session.openWithCallback(self.doindexListsRepositories, MessageBox, language.get(lang, "87"), MessageBox.TYPE_YESNO)
 
 	def getSourceUpdated(self):
@@ -5232,7 +5267,7 @@ class InstallChannelsLists(Screen):
 			if self.session.nav.getRecordings():
 				self.session.open(MessageBox, language.get(lang, "208"), MessageBox.TYPE_INFO, simple=True)
 				return
-			else:
+			elif self.checkFreeWorkspace(10):
 				self.session.openWithCallback(self.dogetSourceUpdated, MessageBox, language.get(lang, "101"), MessageBox.TYPE_YESNO)
 
 	def dogetSourceUpdated(self, answer):
