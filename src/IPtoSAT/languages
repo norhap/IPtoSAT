@@ -289,6 +289,7 @@ Synchronize and view satellite channels through IPTV. Setup 2.1 by norhap = Sync
 286 = Select the source to update the satellites, terrestrial, cables and atsc XML files:
 287 = Not enough free space in the temporary memory: {} MB available, {} MB required.\nConnect a storage device to use this function.
 288 = Storage device not detected: using temporary memory (/tmp). You can install lists, update the XML files and update the plugin; list backup and restore are disabled.
+289 = Storage could not be accessed. Check the mount and permissions.
 
 [es]
 Synchronize and view satellite channels through IPTV. Setup 2.1 by norhap = Sincronizar y visionar canales satélites a través de IPTV. Setup 2.1 por norhap
@@ -580,3 +581,4 @@ Synchronize and view satellite channels through IPTV. Setup 2.1 by norhap = Sinc
 286 = Seleccione la fuente para actualizar los archivos XML satellites, terrestrial, cables y atsc:
 287 = No hay suficiente espacio libre en la memoria temporal: {} MB disponibles, {} MB necesarios.\nConecte un dispositivo de almacenamiento para usar esta función.
 288 = No se ha detectado dispositivo de almacenamiento: se usará la memoria temporal (/tmp). Puede instalar listas, actualizar los archivos XML y actualizar el plugin; la copia y restauración de listas están deshabilitadas.
+289 = No se ha podido acceder al almacenamiento. Compruebe el montaje y los permisos.

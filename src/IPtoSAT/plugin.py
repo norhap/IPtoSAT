@@ -12,7 +12,7 @@ from datetime import datetime
 from json import dump, loads
 from glob import glob
 from os import listdir, makedirs, remove, unlink, symlink, replace, statvfs
-from os.path import join, exists, getmtime, normpath, islink, splitext, basename, dirname
+from os.path import join, exists, getmtime, normpath, islink, ismount, realpath, splitext, basename, dirname
 from configparser import ConfigParser
 from io import BytesIO
 from tempfile import NamedTemporaryFile, TemporaryDirectory, mkdtemp
@@ -288,6 +288,25 @@ def trace_error():
 def log(data):
 	now = datetime.now().strftime('%Y-%m-%d %H:%M')
 	open('/tmp/IPToSAT.log', 'a').write(now + ' : ' + str(data) + '\r\n')
+
+
+def localStoragePaths():
+	paths = set()
+	for partition in harddiskmanager.getMountedPartitions():
+		path = normpath(partition.mountpoint)
+		if path != "/" and "net" not in path and "autofs" not in path and ismount(realpath(path)):
+			paths.add(path)
+	return sorted(paths, key=lambda path: (path != "/media/usb", path != "/media/hdd", path))
+
+
+def requireStorageMount(path):
+	if not ismount(realpath(path)):
+		raise OSError("Storage is no longer mounted: %s" % path)
+
+
+def makeStorageDirectory(mountpoint, path):
+	requireStorageMount(mountpoint)
+	makedirs(path, exist_ok=True)
 
 
 def logEPGChannelIdReport(report):
@@ -1672,19 +1691,12 @@ class TimerUpdateCategories:
 			log("Scheduled bouquet update failed: " + str(err))
 
 	def getM3UStorageFile(self):
-		storagefile = None
-		for partition in harddiskmanager.getMountedPartitions():
-			if exists("/media/usb/") and listdir("/media/usb"):
-				path = "/media/usb/"
-			elif exists("/media/hdd/") and listdir("/media/hdd"):
-				path = "/media/hdd/"
-			else:
-				path = normpath(partition.mountpoint)
-			if path != "/" and "net" not in path and "autofs" not in path and exists(path) and listdir(path):
-				folder = join(path, f"IPToSAT/{MODEL}/M3U")
-				makedirs(folder, exist_ok=True)
-				storagefile = join(folder, "iptosat_norhap.m3u")
-		return storagefile
+		paths = localStoragePaths()
+		if not paths:
+			return None
+		folder = join(paths[0], f"IPToSAT/{MODEL}/M3U")
+		makeStorageDirectory(paths[0], folder)
+		return join(folder, "iptosat_norhap.m3u")
 
 	def _prepareDownloadedM3U(self, m3u, deletecategories, storagefile):
 		if not categoriesAvailable():
@@ -1701,6 +1713,7 @@ class TimerUpdateCategories:
 					line = line.replace('|  ', '| ')
 				m3uw.write(line)
 		if storagefile:
+			requireStorageMount(dirname(dirname(dirname(dirname(storagefile)))))
 			copy(self.m3ufile, storagefile)
 		return deletecategories
 
@@ -2716,6 +2729,7 @@ class ManualM3UUpdate:
 		self.request = request
 		self.m3ufile = join(ENIGMA2_PATH, "iptosat_norhap.m3u")
 		self.m3ustoragefile = screen.m3ustoragefile if screen.storage else None
+		self.storagepath = screen.path if screen.storage else None
 		self.deletecategories = config.plugins.IPToSAT.deletecategories.value
 		self.bouquet_update = bouquet_update
 		self.console = Console()
@@ -2748,6 +2762,7 @@ class ManualM3UUpdate:
 					line = line.replace('|  ', '| ')
 				m3uwrite.write(line)
 		if m3ustoragefile:
+			requireStorageMount(self.storagepath)
 			copy(m3ufile, m3ustoragefile)
 		return deletecategories
 
@@ -3105,59 +3120,50 @@ class AssignService(ChannelSelectionBase):
 			if not exists(CONFIG_PATH):
 				with open(CONFIG_PATH, 'w') as fw:
 					fw.write("[IPToSAT]" + "\n" + 'Host=http://domain:port' + "\n" + "User=user" + "\n" + "Pass=pass")
-			for partition in harddiskmanager.getMountedPartitions():
-				if exists("/media/usb/") and listdir("/media/usb"):
-					self.path = "/media/usb/"
-				elif exists("/media/hdd/") and listdir("/media/hdd"):
-					self.path = "/media/hdd/"
-				else:
-					self.path = normpath(partition.mountpoint)
-				if self.path != "/" and "net" not in self.path and "autofs" not in self.path:
-					if exists(str(self.path)) and listdir(self.path):
-						self.storage = True
-						backupfolder = ("BackupChannelsListNorhap" if BoxInfo.getItem("distro") == "norhap" else "BackupChannelsListSPA" if BoxInfo.getItem("distro") == "openspa" else "BackupChannelsList")
-						self.backupdirectory = join(self.path, f"IPToSAT/{MODEL}/{backupfolder}")
-						self.alternatefolder = join(self.path, f"IPToSAT/{MODEL}/AlternateList")
-						self.changefolder = join(self.path, f"IPToSAT/{MODEL}/ChangeSuscriptionList")
-						self.m3ufolder = join(self.path, f"IPToSAT/{MODEL}/M3U")
-						self.m3ustoragefile = join(self.m3ufolder, "iptosat_norhap.m3u")
-						self.piconfolder = join(self.path, f"IPToSAT/{MODEL}/{language.get(lang, "229")}")
-						self.iptosatconfalternate = join(self.alternatefolder, "iptosat.conf")
-						self.iptosatconfchange = join(self.changefolder, "iptosat.conf")
-						self.iptosatjsonalternate = join(self.alternatefolder, "iptosat.json")
-						self.iptosatjsonchange = join(self.changefolder, "iptosat.json")
-						self.fileconf = join(ENIGMA2_PATH, "iptosat.conf")
-						self.filejson = join(ENIGMA2_PATH, "iptosat.json")
-						self.iptosatlist1conf = join(self.alternatefolder, "iptosat_LIST1.conf")
-						self.iptosatlist2conf = join(self.alternatefolder, "iptosat_LIST2.conf")
-						self.iptosatlist1json = join(self.alternatefolder, "iptosat_LIST1.json")
-						self.iptosatlist2json = join(self.alternatefolder, "iptosat_LIST2.json")
-						self.categoriesall = join(self.alternatefolder, "iptosatcategories.json")
-						self.categoriesallwildcard = join(self.alternatefolder, "categoriesalljson")
-						self.categoriesallwildcardchanged = join(self.alternatefolder, "categoriesalljsonchanged")
-						if not fileContains(CONFIG_PATH, "pass"):
-							self["key_tv"].setText("TV")
-							self["description"].setText(language.get(lang, "60"))
-						elif fileContains(CONFIG_PATH, "pass"):
-							self["key_tv"].setText("TV")
-							self["description"].setText(language.get(lang, "78"))
-						backupfiles = ""
-						bouquetiptosatepg = ""
-						if not exists(str(self.m3ufolder)):
-							eConsoleAppContainer().execute('mkdir -p ' + str(self.m3ufolder))
-						if not exists(str(self.piconfolder)):
-							eConsoleAppContainer().execute('mkdir -p ' + str(self.piconfolder))
-						if exists(str(self.backupdirectory)):
-							for files in [x for x in listdir(self.backupdirectory) if x.endswith(".tv")]:
-								backupfiles = join(self.backupdirectory, files)
-								bouquetiptosatepg = join(self.backupdirectory, FILE_IPToSAT_EPG)
-								if backupfiles:
-									self["key_audio"].setText("AUDIO")
-									self.backupChannelsListStorage = True
-								if exists(str(bouquetiptosatepg)):
-									self["key_red"].setText(language.get(lang, "18"))
-					if not self.storage:
-						self["description"] = Label(language.get(lang, "0"))
+			errors = []
+			for path in localStoragePaths():
+				self.path = path
+				try:
+					backupfolder = ("BackupChannelsListNorhap" if BoxInfo.getItem("distro") == "norhap" else "BackupChannelsListSPA" if BoxInfo.getItem("distro") == "openspa" else "BackupChannelsList")
+					self.backupdirectory = join(self.path, f"IPToSAT/{MODEL}/{backupfolder}")
+					self.alternatefolder = join(self.path, f"IPToSAT/{MODEL}/AlternateList")
+					self.changefolder = join(self.path, f"IPToSAT/{MODEL}/ChangeSuscriptionList")
+					self.m3ufolder = join(self.path, f"IPToSAT/{MODEL}/M3U")
+					self.m3ustoragefile = join(self.m3ufolder, "iptosat_norhap.m3u")
+					self.piconfolder = join(self.path, f"IPToSAT/{MODEL}/{language.get(lang, "229")}")
+					self.iptosatconfalternate = join(self.alternatefolder, "iptosat.conf")
+					self.iptosatconfchange = join(self.changefolder, "iptosat.conf")
+					self.iptosatjsonalternate = join(self.alternatefolder, "iptosat.json")
+					self.iptosatjsonchange = join(self.changefolder, "iptosat.json")
+					self.fileconf = join(ENIGMA2_PATH, "iptosat.conf")
+					self.filejson = join(ENIGMA2_PATH, "iptosat.json")
+					self.iptosatlist1conf = join(self.alternatefolder, "iptosat_LIST1.conf")
+					self.iptosatlist2conf = join(self.alternatefolder, "iptosat_LIST2.conf")
+					self.iptosatlist1json = join(self.alternatefolder, "iptosat_LIST1.json")
+					self.iptosatlist2json = join(self.alternatefolder, "iptosat_LIST2.json")
+					self.categoriesall = join(self.alternatefolder, "iptosatcategories.json")
+					self.categoriesallwildcard = join(self.alternatefolder, "categoriesalljson")
+					self.categoriesallwildcardchanged = join(self.alternatefolder, "categoriesalljsonchanged")
+					makeStorageDirectory(self.path, self.m3ufolder)
+					makeStorageDirectory(self.path, self.piconfolder)
+					if exists(str(self.backupdirectory)):
+						for files in [x for x in listdir(self.backupdirectory) if x.endswith(".tv")]:
+							self["key_audio"].setText("AUDIO")
+							self.backupChannelsListStorage = True
+							if exists(join(self.backupdirectory, FILE_IPToSAT_EPG)):
+								self["key_red"].setText(language.get(lang, "18"))
+					self.storage = True
+					self["key_tv"].setText("TV")
+					self["description"].setText(language.get(lang, "78" if fileContains(CONFIG_PATH, "pass") else "60"))
+					break
+				except OSError as err:
+					self.storage = False
+					errors.append("%s: %s" % (path, err))
+					log("Storage initialization failed for %s: %s" % (path, err))
+			if not self.storage:
+				self["description"] = Label(language.get(lang, "0"))
+			if errors:
+				self.session.open(MessageBox, language.get(lang, "289") + "\n" + "\n".join(errors), MessageBox.TYPE_ERROR)
 		except Exception as err:
 			print("ERROR: %s" % str(err))
 
@@ -3601,9 +3607,11 @@ class AssignService(ChannelSelectionBase):
 		try:
 			camfolderspath = FILES_TUXBOX + '/config'
 			if answer:
+				makeStorageDirectory(self.path, self.backupdirectory)
 				self['managerlistchannels'].hide()
 				if BoxInfo.getItem("distro") == "openspa":
-					eConsoleAppContainer().execute('mkdir -p ' + self.backupdirectory + '/binary-spa ; cp -f /usr/bin/*cam*' + ' ' + self.backupdirectory + '/binary-spa/')
+					makeStorageDirectory(self.path, join(self.backupdirectory, "binary-spa"))
+					eConsoleAppContainer().execute('cp -f /usr/bin/*cam*' + ' ' + self.backupdirectory + '/binary-spa/')
 				for files in [x for x in listdir(self.backupdirectory) if "alternatives." in x or x.startswith("whitelist") or "lamedb" in x or "iptosat.conf" in x or "iptosat.json" in x or "iptosatjsonall" in x or "iptosatjsoncard" in x or "iptosatcategories.json" in x or "iptosatreferences" in x or "iptosatyourcatall" in x or x.endswith(".radio") or x.endswith(".tv") or "blacklist" in x or "settings" in x or ".xml" in x or "fstab" in x or "auto.network" in x or "epgimport.conf" in x or "CCcam.cfg" in x]:
 					backupfiles = join(self.backupdirectory, files)
 					if exists(str(backupfiles)):
@@ -3643,7 +3651,8 @@ class AssignService(ChannelSelectionBase):
 					for zerotierone in [x for x in listdir(FOLDER_TOKEN_ZEROTIER) if ".public" in x or ".secret" in x or ".prom" in x or "planet" in x or ".pid" in x or ".te" in x or ".port" in x or ".d" in x]:
 						zerotierfiles = join(str(FOLDER_TOKEN_ZEROTIER), zerotierone)
 						if exists(str(zerotierfiles)):
-							eConsoleAppContainer().execute('cp -rf ' + zerotierfiles + ' ' + self.backupdirectory + '/zerotier-one/') if exists(str(self.backupdirectory) + '/zerotier-one') else eConsoleAppContainer().execute('mkdir -p ' + self.backupdirectory + '/zerotier-one ; cp -rf ' + zerotierfiles + ' ' + self.backupdirectory + '/zerotier-one/')
+							makeStorageDirectory(self.path, join(self.backupdirectory, "zerotier-one"))
+							eConsoleAppContainer().execute('cp -rf ' + zerotierfiles + ' ' + self.backupdirectory + '/zerotier-one/')
 				self["key_rec"].setText("REC")
 				self["key_audio"].setText("AUDIO")
 				bouquetiptosatepg = join(self.backupdirectory, FILE_IPToSAT_EPG)
@@ -3651,6 +3660,9 @@ class AssignService(ChannelSelectionBase):
 					self["key_red"].setText(language.get(lang, "18"))
 			else:
 				self.showFavourites()
+		except OSError as err:
+			log("Backup failed: %s" % err)
+			self.session.open(MessageBox, language.get(lang, "289") + "\n" + str(err), MessageBox.TYPE_ERROR)
 		except Exception as err:
 			print("ERROR: %s" % str(err))
 
@@ -3658,14 +3670,16 @@ class AssignService(ChannelSelectionBase):
 		if self.storage:
 			try:
 				backupfiles = ""
-				if not exists(str(self.backupdirectory)):
-					makedirs(self.backupdirectory)
+				makeStorageDirectory(self.path, self.backupdirectory)
 				for backupfiles in [x for x in listdir(self.backupdirectory) if "alternatives." in x or x.startswith("whitelist") or ".xml" in x or "lamedb" in x or x.endswith("iptosat.conf") or x.endswith("iptosat.json") or "iptosatjsonall" in x or "iptosatjsoncard" in x or x.endswith("iptosatcategories.json") or x.endswith("iptosatreferences") or "iptosatyourcatall" in x or x.endswith(".radio") or x.endswith(".tv") or "blacklist" in x or "settings" in x]:
 					backupfiles = join(self.backupdirectory, backupfiles)
 				if backupfiles:
 					self.session.openWithCallback(self.dobackupChannelsList, MessageBox, language.get(lang, "63") + " " + self.backupdirectory + "/" + "\n\n" + language.get(lang, "64"), MessageBox.TYPE_YESNO)
 				else:
 					self.session.openWithCallback(self.dobackupChannelsList, MessageBox, language.get(lang, "65"), MessageBox.TYPE_YESNO)
+			except OSError as err:
+				log("Backup preparation failed: %s" % err)
+				self.session.open(MessageBox, language.get(lang, "289") + "\n" + str(err), MessageBox.TYPE_ERROR)
 			except Exception as err:
 				print("ERROR: %s" % str(err))
 
@@ -3774,6 +3788,7 @@ class AssignService(ChannelSelectionBase):
 		pngflash = False
 		try:
 			if exists(str(self.piconfolder)):  # Rename and create picon.
+				requireStorageMount(self.path)
 				for pngpicon in [x for x in listdir(self.piconfolder) if x.endswith(".png")]:
 					renamepng = pngpicon.replace(pngpicon, refSat.replace(":", "_")) + ".png"
 					newpng = renamepng.replace("_.png", ".png")
@@ -3782,12 +3797,13 @@ class AssignService(ChannelSelectionBase):
 					move(self.piconfolder + "/" + str(pngpicon), self.piconfolder + "/" + str(newpng))
 					break
 				if newpng:
-					for partition in harddiskmanager.getMountedPartitions():
-						path = normpath(partition.mountpoint)
+					for path in ["/"] + localStoragePaths():
 						if path != "/" and "net" not in path and "autofs" not in path:
 							if path and not exists(join(str(path), 'picon')) and not glob(PICON_FLASH_PATH + '/*.png*') and not glob('/picon/*.png*'):
-								makedirs(join(str(path), 'picon'))
+								makeStorageDirectory(path, join(str(path), 'picon'))
 						if exists(join(str(path), 'picon')):
+							if path != "/":
+								requireStorageMount(path)
 							pathdevice = join(str(path), 'picon')
 							if path == "/":
 								if glob('/picon/*.png*'):
@@ -3879,6 +3895,9 @@ class AssignService(ChannelSelectionBase):
 				else:
 					with open(REFERENCES_FILE, "w") as updatefile:
 						updatefile.write(str(channel_name).lower() + "-->" + str(refSat) + "-->1")
+		except OSError as err:
+			log("Picon update failed: %s" % err)
+			self.session.open(MessageBox, language.get(lang, "289") + "\n" + str(err), MessageBox.TYPE_ERROR)
 		except Exception as err:
 			print("ERROR: %s" % str(err))
 		# END write file iptosatreferences updated.
@@ -4139,7 +4158,7 @@ class AssignService(ChannelSelectionBase):
 			try:
 				if not self.subscriptionChangeAllowed():
 					return
-				makedirs(self.alternatefolder, exist_ok=True)
+				makeStorageDirectory(self.path, self.alternatefolder)
 				if not any(exists(path) for path in (self.iptosatconfalternate, self.iptosatlist1conf, self.iptosatlist2conf)):
 					self.session.open(MessageBox, language.get(lang, "40") + "\n\n" + self.alternatefolder + "/" + "\n\n" + language.get(lang, "206"), MessageBox.TYPE_INFO)
 					return
@@ -4228,7 +4247,7 @@ class AssignService(ChannelSelectionBase):
 			try:
 				if not self.subscriptionChangeAllowed():
 					return
-				makedirs(self.changefolder, exist_ok=True)
+				makeStorageDirectory(self.path, self.changefolder)
 				if not exists(self.iptosatconfchange):
 					self.session.open(MessageBox, language.get(lang, "40") + "\n\n" + self.changefolder + "/\n\n" + language.get(lang, "56"), MessageBox.TYPE_INFO)
 					return
@@ -4837,14 +4856,9 @@ class CategoryExclusions(Screen):
 			self.showError(language.get(lang, "249") + "\n" + str(error))
 
 	def backupPaths(self):
-		paths = []
-		for partition in harddiskmanager.getMountedPartitions():
-			path = normpath(partition.mountpoint)
-			if path != "/" and "net" not in path and "autofs" not in path and exists(path):
-				paths.append(path)
+		paths = localStoragePaths()
 		if not paths:
 			raise OSError(language.get(lang, "253"))
-		paths.sort(key=lambda path: (path != "/media/usb", path != "/media/hdd", path))
 		return [join(path, "IPToSAT", MODEL, "CategoryBackups", self.provider + ".json") for path in paths]
 
 	def backup(self):
@@ -4856,7 +4870,8 @@ class CategoryExclusions(Screen):
 			return
 		try:
 			path = self.backupPaths()[0]
-			makedirs(dirname(path), exist_ok=True)
+			mountpoint = dirname(dirname(dirname(dirname(path))))
+			makeStorageDirectory(mountpoint, dirname(path))
 			save_json(path, {"provider": self.provider, "excluded": self.entry["excluded"]})
 			self.session.open(MessageBox, language.get(lang, "255") + "\n" + path, MessageBox.TYPE_INFO)
 		except (OSError, ValueError, TypeError) as error:
@@ -4966,48 +4981,69 @@ class InstallChannelsLists(Screen):
 		self.chekScenarioToInstall()
 
 	def chekScenarioToInstall(self):
-		for partition in harddiskmanager.getMountedPartitions():
-			if exists("/media/usb/") and listdir("/media/usb"):
-				self.path = "/media/usb/"
-			elif exists("/media/hdd/") and listdir("/media/hdd"):
-				self.path = "/media/hdd/"
-			else:
-				self.path = normpath(partition.mountpoint)
-			if self.path != "/" and "net" not in self.path and "autofs" not in self.path:
-				self.storage = True
-				self.folderlistchannels = join(self.path, f"IPToSAT/{MODEL}/ChannelsLists")
-				backupfolder = ("BackupChannelsListNorhap" if BoxInfo.getItem("distro") == "norhap" else "BackupChannelsListSPA" if BoxInfo.getItem("distro") == "openspa" else "BackupChannelsList")
-				self.backupdirectory = join(self.path, f"IPToSAT/{MODEL}/{backupfolder}")
-				if not exists(str(self.folderlistchannels)):
-					makedirs(self.folderlistchannels)
-				workdirectory = self.folderlistchannels + '/*'
-				for dirfiles in glob(workdirectory, recursive=True):
-					if exists(str(dirfiles)):
-						eConsoleAppContainer().execute('rm -rf ' + dirfiles)
-				if exists(str(self.backupdirectory)):
-					for fileschannelslist in [x for x in listdir(self.backupdirectory) if "alternatives." in x or x.startswith("whitelist") or "lamedb" in x or x.endswith(".radio") or x.endswith(".tv") or "blacklist" in x]:
-						self.backupChannelList = join(self.backupdirectory, fileschannelslist)
+		errors = []
+		for path in localStoragePaths():
+			folder = join(path, f"IPToSAT/{MODEL}/ChannelsLists")
+			backupfolder = ("BackupChannelsListNorhap" if BoxInfo.getItem("distro") == "norhap" else "BackupChannelsListSPA" if BoxInfo.getItem("distro") == "openspa" else "BackupChannelsList")
+			backupdirectory = join(path, f"IPToSAT/{MODEL}/{backupfolder}")
+			try:
+				makeStorageDirectory(path, folder)
+				backups = [x for x in listdir(backupdirectory) if "alternatives." in x or x.startswith("whitelist") or "lamedb" in x or x.endswith(".radio") or x.endswith(".tv") or "blacklist" in x] if exists(backupdirectory) else []
+			except OSError as err:
+				errors.append("%s: %s" % (path, err))
+				log("Channel list workspace failed for %s: %s" % (path, err))
+				continue
+			self.path = path
+			self.folderlistchannels = folder
+			self.backupdirectory = backupdirectory
+			self.backupChannelList = join(backupdirectory, backups[-1]) if backups else None
+			self.storage = True
+			break
 		if not self.storage:
 			# Fallback for receivers without storage device: transient workspace in /tmp (RAM).
 			# Backup and restore remain disabled because /tmp does not survive a reboot.
-			self.tmpworkspace = True
-			self.storage = True
-			self.path = "/tmp/"
-			self.folderlistchannels = join("/tmp", f"IPToSAT/{MODEL}/ChannelsLists")
-			self.backupdirectory = None
-			self.backupChannelList = None
-			if not exists(str(self.folderlistchannels)):
-				makedirs(self.folderlistchannels)
-			workdirectory = self.folderlistchannels + '/*'
-			for dirfiles in glob(workdirectory, recursive=True):
-				if exists(str(dirfiles)):
-					eConsoleAppContainer().execute('rm -rf ' + dirfiles)
+			try:
+				folder = join("/tmp", f"IPToSAT/{MODEL}/ChannelsLists")
+				makedirs(folder, exist_ok=True)
+			except OSError as err:
+				errors.append("/tmp: %s" % err)
+				log("Temporary channel list workspace failed: %s" % err)
+			else:
+				self.tmpworkspace = True
+				self.storage = True
+				self.path = "/tmp/"
+				self.folderlistchannels = folder
+				self.backupdirectory = None
+				self.backupChannelList = None
+		if self.storage:
+			try:
+				if not self.tmpworkspace:
+					requireStorageMount(self.path)
+				workdirectory = join(self.folderlistchannels, '*')
+				for dirfiles in glob(workdirectory, recursive=True):
+					if not self.tmpworkspace:
+						requireStorageMount(self.path)
+					if exists(str(dirfiles)):
+						eConsoleAppContainer().execute('rm -rf ' + quote(dirfiles))
+			except OSError as err:
+				self.storage = False
+				self.backupChannelList = None
+				errors.append("%s: %s" % (self.path, err))
+				log("Channel list workspace unavailable: %s" % err)
 		self.iniMenu()
+		if errors:
+			self.session.open(MessageBox, language.get(lang, "289") + "\n" + "\n".join(errors), MessageBox.TYPE_ERROR)
 
 	def checkFreeWorkspace(self, requiredmb):
 		# Protect small receivers: /tmp is RAM-backed and limited in size.
 		if not self.tmpworkspace:
-			return True
+			try:
+				requireStorageMount(self.path)
+				return True
+			except OSError as err:
+				log("Channel list workspace unavailable: %s" % err)
+				self.session.open(MessageBox, language.get(lang, "289") + "\n" + str(err), MessageBox.TYPE_ERROR)
+				return False
 		try:
 			stats = statvfs(self.folderlistchannels)
 			freemb = stats.f_bavail * stats.f_frsize // (1024 * 1024)

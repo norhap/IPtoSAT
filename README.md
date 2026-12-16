@@ -1,6 +1,15 @@
 # IPtoSAT
 ENIGMA2 PLUGIN IPtoSAT
 
+## Almacenamiento y listas de canales
+
+IPtoSAT utiliza los puntos de montaje locales activos, dando preferencia a
+`/media/usb` y `/media/hdd`. Si el dispositivo cambia de punto de montaje,
+busque allí las copias anteriores; no se trasladan automáticamente. Si no
+hay almacenamiento local utilizable, el instalador de listas usa `/tmp` y
+deshabilita la restauración de copias. Los errores de acceso se muestran y
+se registran en `/tmp/IPToSAT.log`.
+
 ## Cambio de suscripción
 
 En la pantalla de asignación, PLAY muestra la ayuda: VOLUMEN + alterna las
