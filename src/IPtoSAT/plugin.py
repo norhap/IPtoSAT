@@ -5153,19 +5153,7 @@ class InstallChannelsLists(Screen):
 
 			with ZipFile(BytesIO(norhap)) as archive:
 				archive.extractall(folder)
-			indexdatecomunitarias = ""
-			for file in glob(join(folder, '*', '*Sorys-*', '*actualizacion*')):
-				with open(file, 'r') as fr:
-					if "comunitarias" not in file:
-						for indexdate in fr:
-							indexdate = indexdate.replace("[", "")
-					else:
-						for indexdatecomunitarias in fr:
-							indexdatecomunitarias = indexdatecomunitarias.replace("[", "")
-			for entry in glob(join(folder, '*', '*Sorys-*')):
-				date = indexdatecomunitarias if "Comunitarias" in entry else indexdate
-				name = str([basename(entry), date])[1:-1].replace('\'', '').replace(',', '   ')
-				indexlistssources['channelslists'].append({'listtype': name})
+			indexlistssources['channelslists'].extend(channellists.sorys_catalog(join(folder, "channelslists-main")))
 			if INCLUDE_VUPLUSMANIA:
 				for file in glob(join(folder, '*', '*Vuplusmania-*', '*actualizacion*')):
 					with open(file, 'r') as fr:

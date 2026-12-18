@@ -1,4 +1,5 @@
 import html
+import glob
 import os
 import re
 import shutil
@@ -16,6 +17,32 @@ _GIOPPYGIO_URL = re.compile(
 	r"([A-Za-z0-9+_-]+)_(\d{2}-\d{2}-\d{4})\.zip(?![A-Za-z0-9._/-])"
 )
 _RECOVERY_PREFIX = ".iptosat-list-recovery-"
+
+
+def sorys_catalog(root):
+	if not os.path.isdir(root):
+		raise ValueError("Sorys repository directory not found: " + root)
+	entries = []
+	for directory in sorted(glob.glob(os.path.join(root, "Sorys-*"))):
+		if not os.path.isdir(directory):
+			continue
+		name = os.path.basename(directory)
+		date_files = sorted(glob.glob(os.path.join(directory, "*actualizacion*")))
+		if len(date_files) > 1:
+			raise ValueError("Multiple update dates for " + name)
+		if not date_files:
+			print("[IPToSAT] No update date for " + name)
+			entries.append({"listtype": name})
+			continue
+		with open(date_files[0], encoding="utf-8") as file:
+			date = file.read().strip()
+		if not re.fullmatch(r"\d{2}-\d{2}-\d{4}", date):
+			raise ValueError("Invalid update date for " + name)
+		datetime.strptime(date, "%d-%m-%Y")
+		entries.append({"listtype": name + "   " + date})
+	if not entries:
+		raise ValueError("No Sorys lists found")
+	return entries
 
 
 def is_gioppygio_url(url):

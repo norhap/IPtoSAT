@@ -190,6 +190,8 @@ GioppyGio, mostrando sus variantes y fechas. Sorys sigue procediendo del
 repositorio ChannelLists; Vuplusmania permanece deshabilitado. Si falla alguna
 fuente se conserva el catálogo anterior. Los enlaces de GioppyGio cambian al
 actualizar sus listas: si una descarga ya no existe, actualice el catálogo.
+Cada variante Sorys muestra la fecha de su propio archivo `actualizacion`;
+si falta, se muestra sin fecha en lugar de utilizar la de otra variante.
 
 El botón verde instala la lista seleccionada y reinicia Enigma2. Se comprueba
 la descarga antes de reemplazar las listas y se conservan los XML existentes
